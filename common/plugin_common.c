@@ -1,64 +1,40 @@
-
 #include "plugin_common.h"
 #include <Common.h>
 #include <stdarg.h>
-#include <stdio.h>
 #include <string.h>
 
-typedef struct {
-    int32_t type;
-    int32_t reqId;
-    int32_t priority;
-    int32_t msgId;
-    int32_t targetId;
-    int32_t userId;
-    int32_t unk1;
-    int32_t unk2;
-    int32_t appId;
-    int32_t errorNum;
-    int32_t unk3;
-    unsigned char useIconImageUri;
-    char message[1024];
-    char iconUri[1024];
-    char unk[1024];
-} LunyxNotificationRequest;
+void NotifyStatic(const char* IconUri, const char* text) {
+    OrbisNotificationRequest Buffer = {0};
 
-extern void sceKernelSendNotificationRequest(
-    int32_t device,
-    LunyxNotificationRequest *request,
-    size_t size,
-    int32_t blocking
-);
+    final_printf("Notify text:\n%s\n", text);
 
-void NotifyStatic(const char *IconUri, const char *text)
-{
-    LunyxNotificationRequest request = {0};
+    Buffer.type = NotificationRequest;
+    Buffer.unk3 = 0;
+    Buffer.useIconImageUri = 1;
+    Buffer.targetId = -1;
 
-    request.type = 0;
-    request.targetId = -1;
-    request.useIconImageUri = 1;
+    strcpy(Buffer.message, text);
+    strcpy(Buffer.iconUri, IconUri);
 
-    snprintf(request.message, sizeof(request.message),
-             "%s", text ? text : "LUNYX loaded!");
-
-    snprintf(request.iconUri, sizeof(request.iconUri),
-             "%s", IconUri ? IconUri : TEX_ICON_SYSTEM);
-
-    sceKernelSendNotificationRequest(
-        0, &request, sizeof(request), 0
-    );
-
-    final_printf("[LUNYX] Notification requested.\n");
+    sceKernelSendNotificationRequest(0, &Buffer, sizeof(Buffer), 0);
 }
 
-void Notify(const char *IconUri, const char *FMT, ...)
-{
-    char message[1024];
+void Notify(const char* IconUri, const char *FMT, ...) {
+    OrbisNotificationRequest Buffer = {0};
 
     va_list args;
     va_start(args, FMT);
-    vsnprintf(message, sizeof(message), FMT, args);
+    vsnprintf(Buffer.message, sizeof(Buffer.message), FMT, args);
     va_end(args);
 
-    NotifyStatic(IconUri, message);
+    final_printf("Notify message:\n%s\n", Buffer.message);
+
+    Buffer.type = NotificationRequest;
+    Buffer.unk3 = 0;
+    Buffer.useIconImageUri = 1;
+    Buffer.targetId = -1;
+
+    strcpy(Buffer.iconUri, IconUri);
+
+    sceKernelSendNotificationRequest(0, &Buffer, sizeof(Buffer), 0);
 }
