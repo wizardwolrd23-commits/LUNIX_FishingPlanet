@@ -4,7 +4,8 @@ name: LUNYX PS4 Build
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
 
 jobs:
   build:
@@ -18,14 +19,33 @@ jobs:
         run: |
           git clone https://github.com/GoldHEN/GoldHEN_Plugins_SDK.git GoldHEN_Plugins_SDK
 
+      - name: Verify build environment
+        run: |
+          test -f Makefile
+          test -f GoldHEN_Plugins_SDK/Makefile
+          test -f plugin_src/lunyx_fishingplanet/Makefile
+          echo "Project files verified."
+
       - name: Build PS4 plugin
         run: |
           docker run --rm \
+            --user "$(id -u):$(id -g)" \
             -v "$GITHUB_WORKSPACE:/workspace" \
             -w /workspace \
             -e GOLDHEN_SDK=/workspace/GoldHEN_Plugins_SDK \
             openorbisofficial/toolchain:latest \
-            bash -lc 'echo "Toolchain: $OO_PS4_TOOLCHAIN"; test -n "$OO_PS4_TOOLCHAIN"; make'
+            bash -lc '
+              set -e
+              echo "OpenOrbis toolchain: $OO_PS4_TOOLCHAIN"
+              test -n "$OO_PS4_TOOLCHAIN"
+              make
+            '
+
+      - name: Verify build output
+        run: |
+          echo "Generated files:"
+          find bin/plugins -type f -print
+          find bin/plugins -type f | grep -E '\.prx$'
 
       - name: Upload plugin build
         uses: actions/upload-artifact@v4
@@ -33,3 +53,4 @@ jobs:
           name: lunyx-ps4-build
           path: bin/plugins/
           if-no-files-found: error
+
