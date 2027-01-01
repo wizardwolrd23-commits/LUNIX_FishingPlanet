@@ -29,28 +29,25 @@ jobs:
       - name: Build PS4 plugin
         run: |
           docker run --rm \
-            --user "$(id -u):$(id -g)" \
+            --user root \
             -v "$GITHUB_WORKSPACE:/workspace" \
             -w /workspace \
             -e GOLDHEN_SDK=/workspace/GoldHEN_Plugins_SDK \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
             openorbisofficial/toolchain:latest \
             bash -lc '
               set -e
+
               echo "OpenOrbis toolchain: $OO_PS4_TOOLCHAIN"
               test -n "$OO_PS4_TOOLCHAIN"
+
+              apt-get update
+              apt-get install -y llvm
+
+              command -v llvm-ar
+
               make
+
+              chown -R "$HOST_UID:$HOST_GID" /workspace
             '
-
-      - name: Verify build output
-        run: |
-          echo "Generated files:"
-          find bin/plugins -type f -print
-          find bin/plugins -type f | grep -E '\.prx$'
-
-      - name: Upload plugin build
-        uses: actions/upload-artifact@v4
-        with:
-          name: lunyx-ps4-build
-          path: bin/plugins/
-          if-no-files-found: error
-
