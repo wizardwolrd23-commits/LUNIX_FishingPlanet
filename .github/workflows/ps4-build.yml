@@ -15,6 +15,23 @@ jobs:
       - name: Checkout LUNYX
         uses: actions/checkout@v4
 
+      - name: Checkout create-fself
+        uses: actions/checkout@v4
+        with:
+          repository: OpenOrbis/create-fself
+          path: create-fself
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.17'
+
+      - name: Build create-fself
+        working-directory: create-fself/cmd/create-fself
+        run: |
+          go build -o "$GITHUB_WORKSPACE/create-fself-bin" -modfile=go-linux.mod
+          test -x "$GITHUB_WORKSPACE/create-fself-bin"
+
       - name: Clone GoldHEN SDK
         run: |
           git clone https://github.com/GoldHEN/GoldHEN_Plugins_SDK.git GoldHEN_Plugins_SDK
@@ -24,7 +41,7 @@ jobs:
           test -f Makefile
           test -f GoldHEN_Plugins_SDK/Makefile
           test -f plugin_src/lunyx_fishingplanet/Makefile
-          echo "Project files verified."
+          test -x create-fself-bin
 
       - name: Build PS4 plugin
         run: |
@@ -38,16 +55,27 @@ jobs:
             openorbisofficial/toolchain:latest \
             bash -lc '
               set -e
-
               echo "OpenOrbis toolchain: $OO_PS4_TOOLCHAIN"
               test -n "$OO_PS4_TOOLCHAIN"
-
               apt-get update
-              apt-get install -y llvm
-
+              apt-get install -y llvm git
               command -v llvm-ar
-
+              command -v git
+              install -D -m 0755 /workspace/create-fself-bin "$OO_PS4_TOOLCHAIN/bin/linux/create-fself"
+              test -x "$OO_PS4_TOOLCHAIN/bin/linux/create-fself"
               make
-
               chown -R "$HOST_UID:$HOST_GID" /workspace
             '
+
+      - name: Verify PRX
+        run: |
+          test -f bin/plugins/prx_final/lunyx_fishingplanet.prx
+          ls -lh bin/plugins/prx_final/
+
+      - name: Upload PRX
+        uses: actions/upload-artifact@v4
+        with:
+          name: LUNYX-FishingPlanet-PRX
+          path: bin/plugins/prx_final/*.prx
+          if-no-files-found: error
+
