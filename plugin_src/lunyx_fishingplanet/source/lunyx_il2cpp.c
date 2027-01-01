@@ -244,13 +244,17 @@ static int wait_interruptible(uint32_t duration_us)
     return !g_stop_thread;
 }
 
+/* OpenOrbis declares these two as `void f();`, so call them through a typed pointer. */
+typedef int32_t (*lunyx_get_module_list_fn)(OrbisKernelModule *, size_t, size_t *);
+typedef int32_t (*lunyx_get_module_info_fn)(OrbisKernelModule, OrbisKernelModuleInfo *);
+
 static unsigned probe_once(void)
 {
     OrbisKernelModule modules[LUNYX_MAX_MODULES] = {0};
     uint8_t found_symbols[LUNYX_SYMBOL_COUNT] = {0};
     size_t count = 0;
 
-    int32_t result = sceKernelGetModuleList(
+    int32_t result = ((lunyx_get_module_list_fn)(void *)sceKernelGetModuleList)(
         modules, sizeof(modules), &count
     );
 
@@ -269,7 +273,7 @@ static unsigned probe_once(void)
         OrbisKernelModuleInfo info = {0};
         info.size = sizeof(info);
 
-        result = sceKernelGetModuleInfo(modules[i], &info);
+        result = ((lunyx_get_module_info_fn)(void *)sceKernelGetModuleInfo)(modules[i], &info);
         if (result != 0)
             continue;
 
