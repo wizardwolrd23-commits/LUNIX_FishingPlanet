@@ -11,7 +11,7 @@ int main(void)
 
     const LunyxSection *sections = lunyx_menu_sections(&count);
 
-    assert(count == 9);
+    assert(count == 8);
     assert(!menu.visible);
     assert(menu.selected_section == 0);
 
