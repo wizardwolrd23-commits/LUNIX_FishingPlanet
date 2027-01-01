@@ -5,12 +5,36 @@
 #include <stdio.h>
 #include <string.h>
 
+typedef struct {
+    int32_t type;
+    int32_t reqId;
+    int32_t priority;
+    int32_t msgId;
+    int32_t targetId;
+    int32_t userId;
+    int32_t unk1;
+    int32_t unk2;
+    int32_t appId;
+    int32_t errorNum;
+    int32_t unk3;
+    unsigned char useIconImageUri;
+    char message[1024];
+    char iconUri[1024];
+    char unk[1024];
+} LunyxNotificationRequest;
+
+extern void sceKernelSendNotificationRequest(
+    int32_t device,
+    LunyxNotificationRequest *request,
+    size_t size,
+    int32_t blocking
+);
+
 void NotifyStatic(const char *IconUri, const char *text)
 {
-    OrbisNotificationRequest request = {0};
+    LunyxNotificationRequest request = {0};
 
-    request.type = NotificationRequest;
-    request.unk3 = 0;
+    request.type = 0;
     request.targetId = -1;
     request.useIconImageUri = 1;
 
@@ -20,11 +44,11 @@ void NotifyStatic(const char *IconUri, const char *text)
     snprintf(request.iconUri, sizeof(request.iconUri),
              "%s", IconUri ? IconUri : TEX_ICON_SYSTEM);
 
-    int result = sceKernelSendNotificationRequest(
+    sceKernelSendNotificationRequest(
         0, &request, sizeof(request), 0
     );
 
-    final_printf("[LUNYX] Notification result: %d\n", result);
+    final_printf("[LUNYX] Notification requested.\n");
 }
 
 void Notify(const char *IconUri, const char *FMT, ...)
