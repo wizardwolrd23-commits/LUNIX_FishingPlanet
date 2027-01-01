@@ -1,0 +1,30 @@
+name: LUNYX PS4 Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout LUNYX
+        uses: actions/checkout@v4
+
+      - name: Build PS4 plugin
+        uses: OpenOrbis/toolchain-action@main
+        with:
+          version: latest
+          command: |
+            git clone https://github.com/GoldHEN/GoldHEN_Plugins_SDK.git "$GITHUB_WORKSPACE/GoldHEN_Plugins_SDK"
+            export GOLDHEN_SDK="$GITHUB_WORKSPACE/GoldHEN_Plugins_SDK"
+            make
+
+      - name: Upload plugin build
+        uses: actions/upload-artifact@v4
+        with:
+          name: lunyx-ps4-build
+          path: bin/plugins/
+          if-no-files-found: error
