@@ -1,3 +1,4 @@
+
 name: LUNYX PS4 Build
 
 on:
@@ -13,14 +14,18 @@ jobs:
       - name: Checkout LUNYX
         uses: actions/checkout@v4
 
+      - name: Clone GoldHEN SDK
+        run: |
+          git clone https://github.com/GoldHEN/GoldHEN_Plugins_SDK.git GoldHEN_Plugins_SDK
+
       - name: Build PS4 plugin
-        uses: OpenOrbis/toolchain-action@main
-        with:
-          version: latest
-          command: |
-            git clone https://github.com/GoldHEN/GoldHEN_Plugins_SDK.git "$GITHUB_WORKSPACE/GoldHEN_Plugins_SDK"
-            export GOLDHEN_SDK="$GITHUB_WORKSPACE/GoldHEN_Plugins_SDK"
-            make
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace \
+            -e GOLDHEN_SDK=/workspace/GoldHEN_Plugins_SDK \
+            openorbisofficial/toolchain:latest \
+            bash -lc 'echo "Toolchain: $OO_PS4_TOOLCHAIN"; test -n "$OO_PS4_TOOLCHAIN"; make'
 
       - name: Upload plugin build
         uses: actions/upload-artifact@v4
