@@ -37,4 +37,8 @@ void *lunyx_il2cpp_new_string(const char *);
 uintptr_t lunyx_il2cpp_gchandle_new(void *object);
 void lunyx_il2cpp_gchandle_free(uintptr_t handle);
 
+/* Endereco de um simbolo il2cpp_* ja resolvido; NULL se nao foi achado ou se o
+ * nome nao esta na lista do resolvedor. */
+void *lunyx_il2cpp_symbol(const char *name);
+
 #endif

@@ -13,6 +13,7 @@
 #include "lunyx_il2cpp.h"
 #include "lunyx_game.h"
 #include "lunyx_unity_ui.h"
+#include "lunyx_trace.h"
 
 attr_public const char *g_pluginName = "LUNYX Fishing Planet";
 attr_public const char *g_pluginDesc = "LUNYX Fishing Planet Plugin";
@@ -327,6 +328,7 @@ s32 attr_public plugin_unload(s32 argc, const char *argv[])
     }
     lunyx_unity_ui_shutdown();
     lunyx_il2cpp_stop();
+    lunyx_trace_stop();
     if (g_hud_update_hook_installed) {
         lunyx_swap_hud_update((void *)lunyx_hud_update_hook,
                               (void *)g_hud_update_original);

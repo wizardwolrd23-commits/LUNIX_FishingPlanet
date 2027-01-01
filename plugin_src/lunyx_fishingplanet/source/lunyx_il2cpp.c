@@ -4,6 +4,8 @@
 #include "plugin_common.h"
 #include <orbis/libkernel.h>
 #include "lunyx_il2cpp.h"
+#include "lunyx_diag.h"
+#include "lunyx_trace.h"
 
 #define LUNYX_MAX_MODULES 256
 #define LUNYX_RETRIES 12
@@ -34,7 +36,37 @@ static const LunyxSymbol g_symbols[] = {
     {"il2cpp_gchandle_free"},
     {"il2cpp_object_get_class"},
     {"il2cpp_class_get_name"},
-    {"il2cpp_thread_detach"}
+    {"il2cpp_thread_detach"},
+    /* Opcionais do diagnostico (dump e logger). Nomes da API publica do
+     * IL2CPP; a lista bate com il2cpp-dumper/il2cpp_dump.js do projeto. Sem
+     * algum deles o recurso correspondente fica desligado e avisa qual falta. */
+    {"il2cpp_image_get_class_count"},
+    {"il2cpp_image_get_class"},
+    {"il2cpp_class_get_namespace"},
+    {"il2cpp_class_get_parent"},
+    {"il2cpp_class_get_methods"},
+    {"il2cpp_class_get_fields"},
+    {"il2cpp_class_from_type"},
+    {"il2cpp_class_is_enum"},
+    {"il2cpp_class_is_valuetype"},
+    {"il2cpp_class_enum_basetype"},
+    {"il2cpp_method_get_name"},
+    {"il2cpp_method_get_param_count"},
+    {"il2cpp_method_get_param"},
+    {"il2cpp_method_get_param_name"},
+    {"il2cpp_method_get_return_type"},
+    {"il2cpp_method_get_flags"},
+    {"il2cpp_field_get_name"},
+    {"il2cpp_field_get_type"},
+    {"il2cpp_field_get_offset"},
+    {"il2cpp_field_get_flags"},
+    {"il2cpp_field_get_value"},
+    {"il2cpp_type_get_type"},
+    {"il2cpp_type_get_name"},
+    {"il2cpp_type_is_byref"},
+    {"il2cpp_free"},
+    {"il2cpp_string_length"},
+    {"il2cpp_string_chars"}
 };
 
 #define LUNYX_SYMBOL_COUNT (sizeof(g_symbols) / sizeof(g_symbols[0]))
@@ -228,6 +260,23 @@ static void release_worker_thread(void)
     g_worker_il2cpp_thread = NULL;
 }
 
+/* inspect_il2cpp_runtime sai cedo em alguns casos; o diagnostico precisa da
+ * thread anexada de qualquer forma. thread_attach e idempotente. */
+static void ensure_worker_thread(void)
+{
+    LunyxDomainGetFn domain_get =
+        (LunyxDomainGetFn)g_il2cpp_api[LUNYX_API_DOMAIN_GET];
+    LunyxThreadAttachFn thread_attach =
+        (LunyxThreadAttachFn)g_il2cpp_api[LUNYX_API_THREAD_ATTACH];
+
+    if (g_worker_il2cpp_thread || !domain_get || !thread_attach)
+        return;
+
+    void *domain = domain_get();
+    if (domain)
+        g_worker_il2cpp_thread = thread_attach(domain);
+}
+
 static int wait_interruptible(uint32_t duration_us)
 {
     while (duration_us > 0) {
@@ -366,6 +415,11 @@ static void *il2cpp_worker(void *args)
 
     if (!g_stop_thread && !missing) {
         inspect_il2cpp_runtime();
+        ensure_worker_thread();
+        /* Somente leitura/registro; nenhum valor do jogo e alterado. */
+        lunyx_diag_run(&g_stop_thread);
+        if (!g_stop_thread)
+            lunyx_trace_install();
         release_worker_thread();
     }
 
@@ -648,4 +702,16 @@ void *lunyx_il2cpp_new_string(const char *text)
         (LunyxStringNewFn)g_il2cpp_api[LUNYX_API_STRING_NEW];
 
     return (string_new && text) ? string_new(text) : NULL;
+}
+
+void *lunyx_il2cpp_symbol(const char *name)
+{
+    if (!name)
+        return NULL;
+
+    for (size_t s = 0; s < LUNYX_SYMBOL_COUNT; ++s)
+        if (strcmp(g_symbols[s].name, name) == 0)
+            return g_il2cpp_api[s];
+
+    return NULL;
 }
