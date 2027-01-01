@@ -1,6 +1,30 @@
 #include "git_ver.h"
 #include <Common.h>
 
+/* Not provided by the current GoldHEN/OpenOrbis headers (checked in CI).
+ * Layout matches the offset asserts in plugin_common.c. */
+typedef enum {
+    NotificationRequest = 0
+} OrbisNotificationRequestType;
+
+typedef struct {
+    int32_t type;
+    int32_t reqId;
+    int32_t priority;
+    int32_t msgId;
+    int32_t targetId;
+    int32_t userId;
+    int32_t unk1;
+    int32_t unk2;
+    int32_t appId;
+    int32_t errorNum;
+    int32_t unk3;
+    uint8_t useIconImageUri;
+    char message[1024];
+    char iconUri[1024];
+    char unk[1024];
+} OrbisNotificationRequest;
+
 #define GOLDHEN_PATH "/data/GoldHEN"
 
 #define u8  uint8_t

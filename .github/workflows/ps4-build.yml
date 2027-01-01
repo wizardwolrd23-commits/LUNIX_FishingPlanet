@@ -37,11 +37,6 @@ jobs:
         run: |
           git clone https://github.com/GoldHEN/GoldHEN_Plugins_SDK.git GoldHEN_Plugins_SDK
 
-      - name: Debug SDK declarations
-        run: |
-          grep -rn "NotificationRequest" GoldHEN_Plugins_SDK/include | head -20
-          docker run --rm openorbisofficial/toolchain:latest bash -lc 'grep -rn "NotificationRequest" $OO_PS4_TOOLCHAIN/include | head -20'
-
       - name: Verify build environment
         run: |
           test -f Makefile
