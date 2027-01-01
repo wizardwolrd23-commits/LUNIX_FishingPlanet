@@ -61,6 +61,7 @@ jobs:
               apt-get install -y llvm git
               command -v llvm-ar
               command -v git
+              git config --global --add safe.directory /workspace
               install -D -m 0755 /workspace/create-fself-bin "$OO_PS4_TOOLCHAIN/bin/linux/create-fself"
               test -x "$OO_PS4_TOOLCHAIN/bin/linux/create-fself"
               make
