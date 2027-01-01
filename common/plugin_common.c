@@ -1,48 +1,72 @@
 #include "plugin_common.h"
+
+#include <Common.h>
+#include <orbis/libkernel.h>
+#include <stddef.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
-// Implementacao baseada no GoldHEN_Plugins_Repository.
+_Static_assert(
+    offsetof(OrbisNotificationRequest, useIconImageUri) == 44,
+    "Invalid notification ABI: useIconImageUri"
+);
 
-void NotifyStatic(const char* IconUri, const char* text)
+_Static_assert(
+    offsetof(OrbisNotificationRequest, message) == 45,
+    "Invalid notification ABI: message"
+);
+
+_Static_assert(
+    offsetof(OrbisNotificationRequest, iconUri) == 1069,
+    "Invalid notification ABI: iconUri"
+);
+
+_Static_assert(
+    offsetof(OrbisNotificationRequest, unk) == 2093,
+    "Invalid notification ABI: unk"
+);
+
+_Static_assert(
+    sizeof(OrbisNotificationRequest) == 3120,
+    "Invalid notification ABI: size"
+);
+
+/* 0 silencia todos os avisos (opcao Show Notifications do menu). */
+volatile int g_lunyx_notifications = 1;
+
+void NotifyStatic(const char *IconUri, const char *text)
 {
-    OrbisNotificationRequest Buffer = {0};
+    if (!g_lunyx_notifications)
+        return;
 
-    Buffer.type = NotificationRequest;
-    Buffer.unk3 = 0;
-    Buffer.useIconImageUri = 1;
-    Buffer.targetId = -1;
+    OrbisNotificationRequest request = {0};
 
-    snprintf(Buffer.message, sizeof(Buffer.message), "%s",
-             text ? text : "");
+    request.type = NotificationRequest;
+    request.targetId = -1;
+    request.useIconImageUri = 1;
 
-    snprintf(Buffer.iconUri, sizeof(Buffer.iconUri), "%s",
-             IconUri ? IconUri : "");
+    snprintf(request.message, sizeof(request.message),
+             "%s", text ? text : "LUNYX loaded!");
 
-    final_printf("Notify text:\n%s\n", Buffer.message);
+    snprintf(request.iconUri, sizeof(request.iconUri),
+             "%s", IconUri ? IconUri : TEX_ICON_SYSTEM);
 
-    sceKernelSendNotificationRequest(0, &Buffer, sizeof(Buffer), 0);
+    sceKernelSendNotificationRequest(
+        0, &request, sizeof(request), 0
+    );
+
+    final_printf("[LUNYX] Notification requested.\n");
 }
 
-void Notify(const char* IconUri, const char* FMT, ...)
+void Notify(const char *IconUri, const char *FMT, ...)
 {
-    OrbisNotificationRequest Buffer = {0};
-    va_list args;
+    char message[1024];
 
+    va_list args;
     va_start(args, FMT);
-    vsnprintf(Buffer.message, sizeof(Buffer.message), FMT, args);
+    vsnprintf(message, sizeof(message), FMT, args);
     va_end(args);
 
-    Buffer.type = NotificationRequest;
-    Buffer.unk3 = 0;
-    Buffer.useIconImageUri = 1;
-    Buffer.targetId = -1;
-
-    snprintf(Buffer.iconUri, sizeof(Buffer.iconUri), "%s",
-             IconUri ? IconUri : "");
-
-    final_printf("Notify message:\n%s\n", Buffer.message);
-
-    sceKernelSendNotificationRequest(0, &Buffer, sizeof(Buffer), 0);
+    NotifyStatic(IconUri, message);
 }
