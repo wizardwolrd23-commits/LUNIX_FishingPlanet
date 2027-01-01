@@ -39,7 +39,7 @@ jobs:
 
       - name: Debug SDK declarations
         run: |
-          grep -rn "sceKernelGetModuleList\|OrbisKernelModule\b" GoldHEN_Plugins_SDK/include | head -20
+          docker run --rm openorbisofficial/toolchain:latest bash -lc 'grep -rn "sceKernelGetModuleList\|OrbisKernelModule\b\|sceKernelGetModuleInfo\b" $OO_PS4_TOOLCHAIN/include | head -20'
 
       - name: Verify build environment
         run: |
