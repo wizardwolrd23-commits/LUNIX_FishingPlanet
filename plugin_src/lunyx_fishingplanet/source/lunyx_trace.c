@@ -324,10 +324,7 @@ void lunyx_trace_install(void)
 
     size_t file_count = read_config_file(g_entries, TRACE_MAX_ENTRIES);
 
-    unsigned set = 0;
-    for (size_t i = 0; i < LUNYX_TRACE_DEFAULT_COUNT; i++)
-        set += g_trace_defaults[i].class_name != LUNYX_UNSET;
-    if (set == 0 && file_count == 0) {
+    if (LUNYX_TRACE_DEFAULT_COUNT == 0 && file_count == 0) {
         final_printf("[LUNYX][TRACE] Nothing to trace: table is UNSET and %s "
                      "has no entries.\n", TRACE_CONFIG_PATH);
         return;
@@ -348,13 +345,13 @@ void lunyx_trace_install(void)
 
     lunyx_trace_stub_set_handlers(trace_enter, trace_leave);
 
+    for (size_t i = 0; i < LUNYX_TRACE_UNSET_COUNT; i++)
+        log_printf("UNSET %s: no matching method in the dump, not hooked",
+                   g_trace_unset[i].method);
     for (size_t i = 0; i < LUNYX_TRACE_DEFAULT_COUNT; i++) {
         const LunyxTraceDefault *d = &g_trace_defaults[i];
-        if (d->class_name == LUNYX_UNSET)
-            log_printf("UNSET %s: class not known yet, not hooked", d->method);
-        else
-            install_one(d->assembly, d->namespaze ? d->namespaze : "",
-                        d->class_name, d->method, d->argc);
+        install_one(d->assembly, d->namespaze ? d->namespaze : "",
+                    d->class_name, d->method, d->argc);
     }
     for (size_t i = 0; i < file_count; i++)
         install_one(g_entries[i].assembly, g_entries[i].namespaze,

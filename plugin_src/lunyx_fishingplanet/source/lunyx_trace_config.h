@@ -7,11 +7,11 @@
  *        assembly|namespace|classe|metodo|argc      (argc -1 = qualquer)
  *      O plugin cria o arquivo com comentarios se ele nao existir.
  *
- * Proveniencia: os nomes abaixo foram vistos nos strings do metadata do PS4
- * (informados pelo usuario). Em nenhum deles a classe e conhecida, e nem e
- * certo que sejam metodos (podem ser classe ou evento). Por isso todos estao
- * UNSET e nao sao registrados ate alguem preencher a classe com o que o dump
- * (lunyx_candidates.txt) mostrar. */
+ * Proveniencia: todos os nomes, classes e argc abaixo vem do
+ * lunyx_candidates.txt que o usuario gerou no console (dump do proprio
+ * jogo). A escolha do que registrar e minha: captura, guardar/soltar, vender
+ * e o que aplica recompensa vinda do servidor. Nada aqui foi visto em
+ * execucao ainda. */
 
 #define LUNYX_UNSET NULL
 
@@ -24,11 +24,39 @@ typedef struct {
 } LunyxTraceDefault;
 
 static const LunyxTraceDefault g_trace_defaults[] = {
-    { "Assembly-CSharp.dll", NULL, LUNYX_UNSET, "FishCaught", -1 },
-    { "Assembly-CSharp.dll", NULL, LUNYX_UNSET, "KeepFish", -1 },
-    { "Assembly-CSharp.dll", NULL, LUNYX_UNSET, "GetReward", -1 },
-    { "Assembly-CSharp.dll", NULL, LUNYX_UNSET, "ConfirmFishBite", -1 }
+    /* captura */
+    { "Assembly-CSharp.dll", NULL, "Game", "ConfirmFishBite", 1 },
+    { "Assembly-CSharp.dll", NULL, "Game", "CatchFish", 2 },
+    { "Assembly-CSharp.dll", NULL, "RodSlot", "OnFishCaught", 0 },
+    { "Assembly-CSharp.dll", NULL, "CatchedFishInfoHandler", "FishSpawnerFishCaught", 2 },
+    /* guardar / soltar */
+    { "Assembly-CSharp.dll", NULL, "CatchedFishInfoHandler", "KeepnetOnClick", 0 },
+    { "Assembly-CSharp.dll", NULL, "CatchedFishInfoHandler", "ReleaseClick", 0 },
+    { "Assembly-CSharp.dll", NULL, "PhotonServerConnection", "ReleaseFishFromFishCage", 1 },
+    { "Assembly-CSharp.dll", NULL, "FishcagePanelInit", "OnRelease", 1 },
+    /* vender */
+    { "Assembly-CSharp.dll", NULL, "ShowDetailedInfo", "SellClick", 0 },
+    { "Assembly-CSharp.dll", NULL, "TransferToLocation", "FishSold", 0 },
+    { "Assembly-CSharp.dll", NULL, "TournamentHelper", "EndFishSold", 0 },
+    /* recompensa aplicada a partir da resposta do servidor */
+    { "Assembly-CSharp.dll", NULL, "PhotonServerConnection", "ParseMoneyReward", 2 },
+    { "Assembly-CSharp.dll", NULL, "PhotonServerConnection", "ParseInventoryExtReward", 2 },
+    { "Assembly-CSharp.dll", NULL, "PhotonServerConnection", "HandleMissionReward", 1 },
+    { "Assembly-CSharp.dll", NULL, "PhotonServerConnection", "UGCHandleOperationResponse_GetReward", 2 },
+    { "FP.ObjectModel.dll", "ObjectModel", "Profile", "GetReward", 1 }
 };
+
+/* UNSET de proposito (nao registrados):
+ *  - FishCaught: no dump e evento de FishSpawner (campo + add_/remove_), nao
+ *    um metodo de captura.
+ *  - KeepFish: so aparece como getter de tecla (PlayerActions.get_KeepFish)
+ *    e som; nao ha metodo de "guardar" com esse nome. Guardar esta coberto
+ *    por KeepnetOnClick acima, que e suposicao minha. */
+static const LunyxTraceDefault g_trace_unset[] = {
+    { "Assembly-CSharp.dll", NULL, LUNYX_UNSET, "FishCaught", -1 },
+    { "Assembly-CSharp.dll", NULL, LUNYX_UNSET, "KeepFish", -1 }
+};
+#define LUNYX_TRACE_UNSET_COUNT (sizeof(g_trace_unset) / sizeof(g_trace_unset[0]))
 
 #define LUNYX_TRACE_DEFAULT_COUNT \
     (sizeof(g_trace_defaults) / sizeof(g_trace_defaults[0]))
