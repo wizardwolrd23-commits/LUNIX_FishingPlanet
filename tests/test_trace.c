@@ -36,6 +36,21 @@ static void test_parse(void)
     assert(lunyx_trace_parse_text(text, strlen(text), list, 1) == 1);
 }
 
+static void test_delay(void)
+{
+    unsigned d = 0;
+    const char *ok = "# x\nmode=swap\n  delay=30 \r\nA|B|C|D|1\n";
+    assert(lunyx_trace_parse_delay(ok, strlen(ok), &d) && d == 30);
+    const char *zero = "delay=0";
+    assert(lunyx_trace_parse_delay(zero, strlen(zero), &d) && d == 0);
+    const char *bad[] = { "", "# delay=30", "delay=", "delay=abc", "delay=601",
+                          "delay=30x", "delay=-5", "delay=12345" };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        d = 77;
+        assert(!lunyx_trace_parse_delay(bad[i], strlen(bad[i]), &d) && d == 77);
+    }
+}
+
 /* ---- tipos, registradores e formatacao ---- */
 static void test_kinds(void)
 {
@@ -165,6 +180,7 @@ static void test_stub(void)
 int main(void)
 {
     test_parse();
+    test_delay();
     test_kinds();
     test_text();
     test_stub();

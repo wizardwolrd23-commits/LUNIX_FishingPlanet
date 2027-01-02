@@ -27,6 +27,10 @@ int lunyx_trace_parse_line(const char *line, size_t length,
 size_t lunyx_trace_parse_text(const char *text, size_t length,
                               LunyxTraceEntry *out, size_t max);
 
+/* Procura uma linha "delay=N" (segundos, 0 a 600). Retorna 1 e grava em
+ * *seconds se achou um valor valido; 0 se nao ha linha ou o valor e ruim. */
+int lunyx_trace_parse_delay(const char *text, size_t length, unsigned *seconds);
+
 /* Tipo de um argumento, so o que importa para achar o valor nos registradores. */
 typedef enum {
     LUNYX_KIND_UNKNOWN = 0,   /* nao da para decodificar com seguranca */

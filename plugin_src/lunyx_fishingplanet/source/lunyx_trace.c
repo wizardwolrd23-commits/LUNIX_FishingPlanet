@@ -29,6 +29,9 @@ static const char g_template[] =
     "# LUNYX trace list. One method per line, no spaces needed:\n"
     "#   assembly|namespace|class|method|argc\n"
     "# namespace may be empty. argc -1 means any argument count.\n"
+    "# delay=N waits N seconds (0 to 600) after the game starts before the plugin\n"
+    "# touches it. Default 90. A short delay can crash the game while it loads.\n"
+    "# Example: delay=30\n"
     "# Add a line mode=swap to turn the code hook off (pointer swap only).\n"
     "# A nested class is written Outer.Inner, for example GameFactory.RodSlot.\n"
     "# Fill this from lunyx_candidates.txt. Example (NOT a real name):\n"
@@ -64,10 +67,20 @@ static int g_use_detour = LUNYX_TRACE_USE_DETOUR;
 
 static void log_line(const char *text, size_t length)
 {
+    static volatile uint64_t last_sync;
     int32_t fd = g_log_fd;      /* uma leitura so: stop pode zerar a qualquer hora */
 
-    if (fd >= 0 && length > 0)
-        sceKernelWrite(fd, text, length);
+    if (fd < 0 || length == 0)
+        return;
+    sceKernelWrite(fd, text, length);
+
+    /* No maximo uma vez por segundo, para o arquivo estar em disco sem
+     * precisar fechar o jogo. */
+    uint64_t now = sceKernelGetProcessTime();
+    if (now - last_sync >= 1000000) {
+        last_sync = now;
+        sceKernelFsync(fd);
+    }
 }
 
 static void log_printf(const char *format, ...)
@@ -113,6 +126,16 @@ void lunyx_trace_note(const char *format, ...)
         used = (int)sizeof(line) - 2;
     line[used++] = '\n';
     log_line(line, (size_t)used);
+}
+
+size_t lunyx_trace_describe_object(void *object, char *out, size_t capacity)
+{
+    if (out && capacity)
+        out[0] = '\0';
+    if (g_log_fd < 0 || !out || capacity == 0)
+        return 0;
+    return lunyx_reflect_format(&g_reflect, LUNYX_KIND_OBJECT,
+                                (uint64_t)(uintptr_t)object, 1, out, capacity);
 }
 
 static void append(char *line, size_t *used, const char *format, ...)
@@ -206,10 +229,13 @@ static void *trace_enter(LunyxTraceFrame *frame)
         append(line, &used, " %s=%s",
                slot->param_names[i] ? slot->param_names[i] : "arg", text);
     }
-    append(line, &used, " | raw rdi=%llx rsi=%llx rdx=%llx rcx=%llx r8=%llx r9=%llx",
+    append(line, &used, " | raw rdi=%llx rsi=%llx rdx=%llx rcx=%llx r8=%llx r9=%llx"
+                        " stack=%llx,%llx,%llx,%llx",
            (unsigned long long)frame->gp[0], (unsigned long long)frame->gp[1],
            (unsigned long long)frame->gp[2], (unsigned long long)frame->gp[3],
-           (unsigned long long)frame->gp[4], (unsigned long long)frame->gp[5]);
+           (unsigned long long)frame->gp[4], (unsigned long long)frame->gp[5],
+           (unsigned long long)frame->stack[0], (unsigned long long)frame->stack[1],
+           (unsigned long long)frame->stack[2], (unsigned long long)frame->stack[3]);
     line[used++] = '\n';
     log_line(line, used);
 
@@ -469,6 +495,31 @@ static size_t read_config_file(LunyxTraceEntry *out, size_t max)
     if (strstr(text, "mode=swap"))
         g_use_detour = 0;
     return lunyx_trace_parse_text(text, (size_t)size, out, max);
+}
+
+/* Le delay=N do arquivo de configuracao (cria o modelo se nao existe). Chamado
+ * pelo worker antes da espera inicial. */
+uint32_t lunyx_trace_start_delay_seconds(uint32_t default_seconds)
+{
+    static char text[4097];
+    int32_t fd = sceKernelOpen(TRACE_CONFIG_PATH, 0, 0);
+
+    if (fd < 0) {
+        LunyxFile file;
+        if (lunyx_file_open(&file, TRACE_CONFIG_PATH, 0)) {
+            lunyx_file_write(&file, g_template, sizeof(g_template) - 1);
+            lunyx_file_close(&file);
+        }
+        return default_seconds;
+    }
+
+    int64_t size = (int64_t)sceKernelRead(fd, text, sizeof(text) - 1);
+    sceKernelClose(fd);
+
+    unsigned seconds = 0;
+    if (size > 0 && lunyx_trace_parse_delay(text, (size_t)size, &seconds))
+        return seconds;
+    return default_seconds;
 }
 
 void lunyx_trace_install(void)

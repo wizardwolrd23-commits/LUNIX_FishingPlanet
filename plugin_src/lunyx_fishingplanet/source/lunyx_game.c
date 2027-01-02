@@ -447,6 +447,7 @@ enum {
     F_ASSEMBLY, F_ITEM_ROD, F_ITEM_REEL, F_ITEM_LINE, F_ITEM_HOOK,
     F_ITEM_BAIT, F_ITEM_NAME, F_ITEM_COUNT, F_DURABILITY, F_DURABILITY_MAX,
     F_ITEM_LOAD,
+    F_BITE_TIME, F_BITE_MAX,
     F_CAGE, F_CAGE_COUNT, F_CAGE_INFO, F_CAGE_WEIGHT, F_CAGE_MAX,
     F_COUNT
 };
@@ -489,6 +490,8 @@ static struct {
     [F_DURABILITY] = { .name = "get_Durability" },
     [F_DURABILITY_MAX] = { .name = "get_MaxDurability" },
     [F_ITEM_LOAD] = { .name = "get_MaxLoad" },
+    [F_BITE_TIME] = { .name = "get_BiteTime" },
+    [F_BITE_MAX] = { .name = "get_FishAiMaxBiteTime" },
     [F_CAGE] = { .name = "get_FishCage" },
     [F_CAGE_COUNT] = { .name = "get_Count" },
     [F_CAGE_INFO] = { .name = "get_Cage" },
@@ -925,6 +928,27 @@ static void watch_bite(void)
         state_since = now;
     }
 
+    /* Enquanto o peixe esta em FishBite ou FishPredatorSwim, grava a cada
+     * segundo o tempo de mordida e os campos do proprio estado (biteAge,
+     * biteTotalTime, _checkBiteAt, ...). Nomes do lunyx_bite_names.txt. */
+    static uint64_t last_bite_note;
+    int bite_state = strcmp(state, "FishBite") == 0 ||
+                     strcmp(state, "FishPredatorSwim") == 0;
+    if (bite_state && now - last_bite_note >= 1000000) {
+        float bite_time, bite_max;
+        int has_time = get_float(F_BITE_TIME, fish, &bite_time);
+        int has_max = get_float(F_BITE_MAX, fish, &bite_max);
+        char fields[600];
+        lunyx_trace_describe_object(get(F_STATE, fish), fields, sizeof(fields));
+        lunyx_trace_note("BITE %s BiteTime=%s%.2f MaxBiteTime=%s%.2f state=%s",
+                         state, has_time ? "" : "unreadable:", has_time ? (double)bite_time : 0.0,
+                         has_max ? "" : "unreadable:", has_max ? (double)bite_max : 0.0,
+                         fields);
+        last_bite_note = now;
+    } else if (!bite_state) {
+        last_bite_note = 0;
+    }
+
     uint8_t hooked = 0;
     if (game_value(get(F_HOOKED, fish), "Boolean", &hooked, sizeof(hooked)) &&
         hooked != last_hooked) {
@@ -1020,12 +1044,16 @@ static void run_watchers(void)
     }
 }
 
+void lunyx_game_watch(void)
+{
+    run_watchers();
+}
+
 void lunyx_game_update(const LunyxMenu *menu)
 {
     static unsigned slow_wait, fishing_wait;
 
     apply_pending_edits();
-    run_watchers();
 
     if (!menu->visible) {
         slow_wait = 0;      /* leitura nova assim que o menu abrir */

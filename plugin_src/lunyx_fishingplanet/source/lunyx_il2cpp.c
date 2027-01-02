@@ -381,7 +381,10 @@ static void *il2cpp_worker(void *args)
 
     final_printf("[LUNYX][IL2CPP] Delayed worker started.\n");
 
-    if (!wait_interruptible(LUNYX_INITIAL_DELAY_US))
+    uint32_t delay_seconds = lunyx_trace_start_delay_seconds(
+        LUNYX_INITIAL_DELAY_US / 1000000u);
+    final_printf("[LUNYX][IL2CPP] Start delay: %u s\n", (unsigned)delay_seconds);
+    if (!wait_interruptible(delay_seconds * 1000000u))
         return NULL;
 
     unsigned found = 0;

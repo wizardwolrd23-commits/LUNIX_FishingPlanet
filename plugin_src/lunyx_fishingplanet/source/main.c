@@ -69,6 +69,9 @@ static void lunyx_hud_update_hook(void *instance, const void *method)
     /* 'instance' e o proprio ShowHudElements que esta sendo atualizado. */
     lunyx_unity_ui_render(&g_menu, instance);
 
+    /* A interface so nasce com o menu ou o HUD ligados; o log nao espera por ela. */
+    lunyx_game_watch();
+
     if (lunyx_unity_ui_ready())
         lunyx_game_update(&g_menu);
 }
