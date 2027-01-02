@@ -13,4 +13,8 @@ void lunyx_game_update(const LunyxMenu *menu);
  * proximo lunyx_game_update. Retorna 1 se o id e uma acao de edicao. */
 int lunyx_game_request_edit(LunyxOptionId id);
 
+/* Observadores de leitura para o log do diagnostico (mordida, dinheiro, XP).
+ * Chamar a cada quadro do HUD, com ou sem menu; nao depende da interface. */
+void lunyx_game_watch(void);
+
 #endif

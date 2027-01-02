@@ -31,3 +31,19 @@ jobs:
             -Iinclude src/lunyx_menu.c src/lunyx_render.c \
             tests/test_render.c -o build/test_render
           ./build/test_render
+
+      - name: Build and test trace logger
+        run: |
+          clang -std=c11 -Wall -Wextra -Werror \
+            -Iinclude src/lunyx_trace_parse.c src/lunyx_trace_stub.c \
+            tests/test_trace.c -o build/test_trace
+          ./build/test_trace
+
+      - name: Build and test deep object reader
+        run: |
+          clang -std=gnu11 -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-variable \
+            -Iinclude -Iplugin_src/lunyx_fishingplanet/source \
+            tests/test_reflect_deep.c \
+            plugin_src/lunyx_fishingplanet/source/lunyx_reflect.c \
+            src/lunyx_trace_parse.c -o build/test_reflect_deep
+          ./build/test_reflect_deep
