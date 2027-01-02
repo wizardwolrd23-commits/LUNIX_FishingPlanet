@@ -36,6 +36,13 @@ size_t lunyx_trace_describe_object(void *object, char *out, size_t capacity,
  * anzol); NULL sem log ativo ou sem o campo. */
 void *lunyx_trace_read_ref_field(void *object, const char *name);
 
+/* 1 se watch=1 em lunyx_trace.txt (observador do peixe que ataca a isca). */
+int lunyx_trace_watch_enabled(void);
+
+/* Escreve as linhas curtas da rede guardadas num anel. Chamar fora dos
+ * metodos do jogo (o HUD chama a cada quadro). Sem log ativo, nao faz nada. */
+void lunyx_trace_flush(void);
+
 /* Restaura os ponteiros e fecha o log. Seguro chamar sem install. */
 void lunyx_trace_stop(void);
 

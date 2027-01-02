@@ -41,6 +41,19 @@ static void test_parse(void)
     assert(lunyx_trace_parse_text(text, strlen(text), list, 1) == 1);
 }
 
+static void test_switch(void)
+{
+    int v = 7;
+    const char *t = "# net=0\n  net=0 \r\ndeep=1\nwatch=2\nnetx=1\n";
+    assert(lunyx_trace_parse_switch(t, strlen(t), "net", &v) && v == 0);
+    assert(lunyx_trace_parse_switch(t, strlen(t), "deep", &v) && v == 1);
+    v = 7;
+    assert(!lunyx_trace_parse_switch(t, strlen(t), "watch", &v) && v == 7);
+    assert(!lunyx_trace_parse_switch(t, strlen(t), "mode", &v) && v == 7);
+    assert(!lunyx_trace_parse_switch("net=", 4, "net", &v) && v == 7);
+    assert(!lunyx_trace_parse_switch("net=1x", 6, "net", &v) && v == 7);
+}
+
 static void test_delay(void)
 {
     unsigned d = 0;
@@ -186,6 +199,7 @@ int main(void)
 {
     test_parse();
     test_delay();
+    test_switch();
     test_kinds();
     test_text();
     test_stub();

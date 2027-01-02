@@ -94,4 +94,19 @@ size_t lunyx_reflect_format_deep(const LunyxReflect *r, uint64_t object,
  * classes base. NULL se nao existe, se nao e referencia ou se e nulo. */
 void *lunyx_reflect_field_ref(const LunyxReflect *r, void *object, const char *name);
 
+/* Cache do campo achado (classe -> campo), para nao varrer os campos em cada
+ * chamada de um metodo quente. */
+typedef struct {
+    const void *klass;
+    const void *field;
+    LunyxKind kind;
+} LunyxFieldCache;
+
+/* Le um campo simples (inteiro/byte/enum) de um objeto pelo nome 'a' ou 'b'.
+ * 1 = leu; 0 = objeto, classe ou campo nao serve. Nao anda pelo objeto alem
+ * desse campo. */
+int lunyx_reflect_field_scalar(const LunyxReflect *r, void *object, const char *a,
+                               const char *b, LunyxFieldCache *cache,
+                               uint64_t *out);
+
 #endif

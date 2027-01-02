@@ -268,11 +268,13 @@ size_t lunyx_reflect_format(const LunyxReflect *r, LunyxKind kind,
 
 #define DEEP_MAX_ITEMS 24
 #define DEEP_MAX_CHAIN 8
+#define DEEP_MAX_NODES 60      /* teto de objetos por leitura; escolha minha */
 
 typedef struct {
     char *text;
     size_t capacity;
     size_t length;
+    int nodes;                  /* objetos visitados nesta leitura */
 } DeepBuf;
 
 static void deep_add(DeepBuf *b, const char *format, ...)
@@ -468,6 +470,41 @@ static int deep_dictionary(const LunyxReflect *r, DeepBuf *b, void *object,
     LunyxKind key_kind = lunyx_reflect_classify(r, r->field_type(f_key));
     LunyxKind value_kind = lunyx_reflect_classify(r, r->field_type(f_value));
 
+    /* O passo entre entradas vem do IL2CPP; confere com o que os campos pedem
+     * (maior fim de campo, alinhado). Se o calculo for maior, vale o maior. */
+    size_t max_end = 0, align = 1;
+    int sizes_known = 1;
+    iter = NULL;
+    for (int i = 0; i < 16; i++) {
+        const void *field = r->class_fields(entry_class, &iter);
+        if (!field)
+            break;
+        if ((unsigned)r->field_flags(field) & LUNYX_FIELD_STATIC)
+            continue;
+        LunyxKind kind = lunyx_reflect_classify(r, r->field_type(field));
+        size_t size = kind == LUNYX_KIND_OBJECT ? 8 : lunyx_kind_size(kind);
+        if (kind == LUNYX_KIND_UNKNOWN || kind == LUNYX_KIND_VOID || size == 0) {
+            sizes_known = 0;
+            break;
+        }
+        size_t end = r->field_offset(field) - base + size;
+        if (end > max_end)
+            max_end = end;
+        if (size > align)
+            align = size;
+    }
+    size_t computed = sizes_known ? (max_end + align - 1) / align * align : 0;
+    static int layout_noted;
+    if (!layout_noted) {
+        layout_noted = 1;
+        deep_add(b, "(layout stride=%d computed=%d base=%d key@%d value@%d) ",
+                 stride, (int)computed, (int)base,
+                 (int)(r->field_offset(f_key) - base),
+                 (int)(r->field_offset(f_value) - base));
+    }
+    if (computed > (size_t)stride && computed <= 256)
+        stride = (int)computed;
+
     deep_add(b, "count=%d [", (int)count);
     int shown = 0, cut = 0;
     for (int32_t i = 0; i < count; i++) {
@@ -483,7 +520,7 @@ static int deep_dictionary(const LunyxReflect *r, DeepBuf *b, void *object,
                 continue;           /* entrada livre */
         }
         deep_add(b, "%s", shown ? ", " : "");
-        deep_element(r, b, entry + (r->field_offset(f_key) - base), key_kind, 0);
+        deep_element(r, b, entry + (r->field_offset(f_key) - base), key_kind, 1);
         deep_add(b, "=");
         deep_element(r, b, entry + (r->field_offset(f_value) - base), value_kind,
                      depth);
@@ -594,6 +631,10 @@ static void deep_object(const LunyxReflect *r, DeepBuf *b, void *object, int dep
     if (deep_boxed(r, b, object, name))
         return;
 
+    if (++b->nodes > DEEP_MAX_NODES) {
+        deep_add(b, "%s{...}", name);
+        return;
+    }
     deep_add(b, "%s{", name);
     const void *dict = chain_find(r, klass, "Dictionary`");
     const void *list = dict ? NULL : chain_find(r, klass, "List`");
@@ -606,7 +647,7 @@ static void deep_object(const LunyxReflect *r, DeepBuf *b, void *object, int dep
 size_t lunyx_reflect_format_deep(const LunyxReflect *r, uint64_t object,
                                  int depth, char *out, size_t capacity)
 {
-    DeepBuf b = { out, capacity, 0 };
+    DeepBuf b = { out, capacity, 0, 0 };
 
     if (!out || capacity == 0)
         return 0;
@@ -636,4 +677,46 @@ void *lunyx_reflect_field_ref(const LunyxReflect *r, void *object, const char *n
     void *value = NULL;
     r->field_get_value(object, field, &value);
     return lunyx_ptr_plausible((uint64_t)(uintptr_t)value) ? value : NULL;
+}
+
+int lunyx_reflect_field_scalar(const LunyxReflect *r, void *object, const char *a,
+                               const char *b, LunyxFieldCache *cache,
+                               uint64_t *out)
+{
+    if (!object || !a || !out || !r->object_class || !r->class_fields ||
+        !r->field_name || !r->field_flags || !r->field_get_value ||
+        !r->class_parent || !r->field_type)
+        return 0;
+    if (!lunyx_ptr_plausible((uint64_t)(uintptr_t)object))
+        return 0;
+
+    const void *klass = r->object_class(object);
+    if (!klass)
+        return 0;
+
+    const void *field;
+    LunyxKind kind;
+    if (cache && cache->klass == klass && cache->field) {
+        field = cache->field;
+        kind = cache->kind;
+    } else {
+        field = find_field(r, klass, a, b);
+        if (!field)
+            return 0;
+        kind = lunyx_reflect_classify(r, r->field_type(field));
+        if (cache) {
+            cache->klass = klass;
+            cache->field = field;
+            cache->kind = kind;
+        }
+    }
+    if (kind == LUNYX_KIND_OBJECT || kind == LUNYX_KIND_STRING ||
+        kind == LUNYX_KIND_UNKNOWN || kind == LUNYX_KIND_VOID ||
+        kind == LUNYX_KIND_F32 || kind == LUNYX_KIND_F64)
+        return 0;
+
+    uint64_t value = 0;
+    r->field_get_value(object, field, &value);
+    *out = value;
+    return 1;
 }

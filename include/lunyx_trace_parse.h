@@ -33,6 +33,11 @@ size_t lunyx_trace_parse_text(const char *text, size_t length,
  * *seconds se achou um valor valido; 0 se nao ha linha ou o valor e ruim. */
 int lunyx_trace_parse_delay(const char *text, size_t length, unsigned *seconds);
 
+/* Procura uma linha "nome=0" ou "nome=1" (net=, deep=, watch=). Retorna 1 e
+ * grava em *value; 0 se nao ha a linha ou o valor nao e 0/1 (value fica). */
+int lunyx_trace_parse_switch(const char *text, size_t length, const char *name,
+                             int *value);
+
 /* Tipo de um argumento, so o que importa para achar o valor nos registradores. */
 typedef enum {
     LUNYX_KIND_UNKNOWN = 0,   /* nao da para decodificar com seguranca */

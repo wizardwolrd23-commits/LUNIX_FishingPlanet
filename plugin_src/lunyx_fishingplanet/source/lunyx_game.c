@@ -923,7 +923,7 @@ static void watch_bite(void)
 
     void *fish = rod ? get(F_FISH, get(F_TACKLE, slot)) : NULL;
     int attacking = 0;
-    if (!fish && rod) {
+    if (!fish && rod && lunyx_trace_watch_enabled()) {
         /* Isca artificial: o peixe que ataca antes de fisgar fica neste campo
          * do anzol (nome visto no log do usuario). */
         fish = lunyx_trace_read_ref_field(get(F_TACKLE, slot),
@@ -1081,6 +1081,7 @@ static void run_watchers(void)
 
 void lunyx_game_watch(void)
 {
+    lunyx_trace_flush();
     run_watchers();
 }
 

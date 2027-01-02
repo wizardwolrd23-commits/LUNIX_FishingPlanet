@@ -152,6 +152,43 @@ int lunyx_trace_parse_delay(const char *text, size_t length, unsigned *seconds)
     return 0;
 }
 
+int lunyx_trace_parse_switch(const char *text, size_t length, const char *name,
+                             int *value)
+{
+    size_t name_length = name ? strlen(name) : 0;
+    size_t begin = 0;
+
+    if (!text || !name || name_length == 0 || !value)
+        return 0;
+
+    for (size_t i = 0; i <= length; i++) {
+        if (i < length && text[i] != '\n')
+            continue;
+
+        const char *line = text + begin;
+        const char *end = text + i;
+        begin = i + 1;
+
+        while (line < end && is_space(*line))
+            line++;
+        if ((size_t)(end - line) < name_length + 2 ||
+            memcmp(line, name, name_length) != 0 || line[name_length] != '=')
+            continue;
+        line += name_length + 1;
+        if (*line != '0' && *line != '1')
+            return 0;
+        int parsed = *line - '0';
+        line++;
+        while (line < end && is_space(*line))
+            line++;
+        if (line != end)
+            return 0;
+        *value = parsed;
+        return 1;
+    }
+    return 0;
+}
+
 LunyxKind lunyx_kind_from_element_type(int element_type)
 {
     switch (element_type) {

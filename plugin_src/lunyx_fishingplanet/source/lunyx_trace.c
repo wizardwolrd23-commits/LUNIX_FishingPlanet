@@ -33,6 +33,11 @@ static const char g_template[] =
     "# touches it. Default 90. A short delay can crash the game while it loads.\n"
     "# Example: delay=30\n"
     "# Add a line mode=swap to turn the code hook off (pointer swap only).\n"
+    "# Switches (1 = on, 0 = off), one per line, to find what crashes the game:\n"
+    "#   net=0    do not hook the network methods (Photon send/receive)\n"
+    "#   deep=0   network hooks log only the code and a count, no bodies\n"
+    "#   watch=1  turn on the attacking-fish watcher (default 0)\n"
+    "# Defaults: net=1 deep=1 watch=0.\n"
     "# A nested class is written Outer.Inner, for example GameFactory.RodSlot.\n"
     "# Fill this from lunyx_candidates.txt. Example (NOT a real name):\n"
     "# Assembly-CSharp.dll||SomeClass|SomeMethod|-1\n";
@@ -55,8 +60,19 @@ typedef struct {
     int deep;                  /* argumentos/retorno lidos em profundidade */
     unsigned limit;            /* linhas por chamada gravadas neste metodo */
     int expand_this;           /* "this" com campos simples */
+    int net;                   /* rede: chamada quente, so codigo + contagem */
+    int trigger;               /* abre a janela de corpos completos */
+    int code_from_object;      /* codigo vem de um campo do 1o argumento */
+    const char *code_field_a, *code_field_b;
+    const char *code_name;
+    LunyxFieldCache code_cache;
     Detour det;
 } TraceSlot;
+
+/* Chaves de lunyx_trace.txt (ver g_template). */
+static int g_net_on = 1;
+static int g_deep_on = 1;
+static int g_watch_on;
 
 static TraceSlot g_slots[LUNYX_TRACE_SLOTS];
 static unsigned g_slot_count;
@@ -150,6 +166,191 @@ void *lunyx_trace_read_ref_field(void *object, const char *name)
     return lunyx_reflect_field_ref(&g_reflect, object, name);
 }
 
+int lunyx_trace_watch_enabled(void)
+{
+    return g_watch_on;
+}
+
+/* ------------------------------------------------------------------ */
+/* Metodos de rede: chamadas muito frequentes. Na chamada so le o codigo (um
+ * inteiro) e conta; a linha curta vai para um anel e e escrita depois, fora
+ * do metodo do jogo (lunyx_trace_flush). O corpo completo (objetos) so e
+ * lido para codigos raros ou dentro da janela aberta por captura, guardar,
+ * soltar e venda. Limites abaixo sao escolha minha, sem base no jogo. */
+
+#define NET_BODY_FIRST 3            /* corpos por (metodo, codigo) */
+#define NET_SHORT_FIRST 5           /* linhas curtas por (metodo, codigo) */
+#define NET_SHORT_EVERY 25          /* depois, 1 linha a cada N chamadas */
+#define WINDOW_US 10000000u         /* janela de corpos apos um gatilho */
+#define WINDOW_BODIES 120
+#define RING_SIZE 1024
+#define CODE_TABLE 160
+
+typedef struct {
+    uint64_t time;
+    uint64_t seq;
+    int32_t code;
+    uint32_t count;
+    uint8_t slot;
+    uint8_t noisy;
+} RingEntry;
+
+typedef struct {
+    uint8_t slot;
+    int32_t code;
+    uint32_t count;
+} CodeCount;
+
+static RingEntry g_ring[RING_SIZE];
+static unsigned g_ring_head, g_ring_tail, g_ring_dropped;
+static CodeCount g_codes[CODE_TABLE];
+static unsigned g_code_used;
+static volatile int g_lock;
+static volatile uint64_t g_window_until;
+static volatile int g_window_bodies;
+
+static int lock_try(void)
+{
+    for (int i = 0; i < 2000; i++)
+        if (!__atomic_exchange_n(&g_lock, 1, __ATOMIC_ACQUIRE))
+            return 1;
+    return 0;
+}
+
+static void lock_release(void)
+{
+    __atomic_store_n(&g_lock, 0, __ATOMIC_RELEASE);
+}
+
+/* Conta (metodo, codigo); devolve o total, 0 se nao deu para contar. */
+static uint32_t code_bump(unsigned slot, int32_t code)
+{
+    uint32_t result = 0;
+
+    if (!lock_try())
+        return 0;
+    for (unsigned i = 0; i < g_code_used; i++)
+        if (g_codes[i].slot == slot && g_codes[i].code == code) {
+            result = ++g_codes[i].count;
+            break;
+        }
+    if (!result && g_code_used < CODE_TABLE) {
+        g_codes[g_code_used].slot = (uint8_t)slot;
+        g_codes[g_code_used].code = code;
+        g_codes[g_code_used].count = 1;
+        g_code_used++;
+        result = 1;
+    } else if (!result) {
+        result = 0xffffffffu;       /* tabela cheia: trata como muito visto */
+    }
+    lock_release();
+    return result;
+}
+
+static void ring_push(unsigned slot, uint64_t seq, int32_t code, uint32_t count,
+                      int noisy)
+{
+    if (!lock_try())
+        return;
+    if (g_ring_head - g_ring_tail >= RING_SIZE) {
+        g_ring_dropped++;
+    } else {
+        RingEntry *e = &g_ring[g_ring_head % RING_SIZE];
+        e->time = sceKernelGetProcessTime();
+        e->seq = seq;
+        e->code = code;
+        e->count = count;
+        e->slot = (uint8_t)slot;
+        e->noisy = (uint8_t)noisy;
+        g_ring_head++;
+    }
+    lock_release();
+}
+
+/* Escreve o que esta no anel. Chamar fora dos metodos do jogo (o HUD chama a
+ * cada quadro) e antes de gravar um corpo, para manter a ordem. */
+void lunyx_trace_flush(void)
+{
+    RingEntry batch[64];
+
+    for (int round = 0; round < 16; round++) {
+        unsigned n = 0, dropped = 0;
+
+        if (!lock_try())
+            return;
+        while (g_ring_tail != g_ring_head && n < 64)
+            batch[n++] = g_ring[g_ring_tail++ % RING_SIZE];
+        dropped = g_ring_dropped;
+        g_ring_dropped = 0;
+        lock_release();
+
+        if (dropped)
+            log_printf("DROPPED %u short lines (ring full)", dropped);
+        for (unsigned i = 0; i < n; i++) {
+            const TraceSlot *slot = &g_slots[batch[i].slot % LUNYX_TRACE_SLOTS];
+            log_printf("[t=%llu #%llu] CALL %s %s=%d n=%u (count only%s)",
+                       (unsigned long long)batch[i].time,
+                       (unsigned long long)batch[i].seq, slot->label,
+                       slot->code_name ? slot->code_name : "code",
+                       (int)batch[i].code, (unsigned)batch[i].count,
+                       batch[i].noisy ? ", noisy code" : "");
+        }
+        if (n < 64)
+            return;
+    }
+}
+
+static int is_noisy(const TraceSlot *slot, int32_t code)
+{
+    /* Pedido do usuario via coordenador: acao 3 e 7 so contam. */
+    return strstr(slot->label, "SendGameAction") != NULL &&
+           (code == 3 || code == 7);
+}
+
+/* Define como ler o codigo e se e metodo de rede / gatilho, so pelo nome. */
+static void classify_slot(TraceSlot *slot, const char *klass, const char *method)
+{
+    if (strstr(klass, "LoadbalancingPeer") && strcmp(method, "SendOperation") == 0) {
+        slot->net = 1;
+        slot->code_name = "operationCode";
+    } else if (strcmp(klass, "PhotonServerConnection") == 0) {
+        if (strcmp(method, "SendGameAction") == 0) {
+            slot->net = 1;
+            slot->code_name = "actionCode";
+        } else if (strcmp(method, "Request") == 0 ||
+                   strcmp(method, "Execute") == 0) {
+            slot->net = 1;
+            slot->code_from_object = 1;
+            slot->code_field_a = "OperationCode";
+            slot->code_name = "operationCode";
+        } else if (strcmp(method, "OnOperationResponse") == 0) {
+            slot->net = 1;
+            slot->code_from_object = 1;
+            slot->code_field_a = "OperationCode";
+            slot->code_name = "responseCode";
+        } else if (strcmp(method, "OnEvent") == 0) {
+            slot->net = 1;
+            slot->code_from_object = 1;
+            slot->code_field_a = "Code";
+            slot->code_name = "eventCode";
+        }
+    }
+
+    static const char *const triggers[] = {
+        "Game.CatchFish", "CatchedFishInfoHandler.FishSpawnerFishCaught",
+        "CatchedFishInfoHandler.KeepnetOnClick",
+        "CatchedFishInfoHandler.ReleaseClick",
+        "PhotonServerConnection.ReleaseFishFromFishCage",
+        "ShowDetailedInfo.SellClick", "TransferToLocation.FishSold",
+        "TournamentHelper.EndFishSold", "GameFactory.RodSlot.OnFishCaught",
+        "PhotonServerConnection.HandleMissionReward",
+        "PhotonServerConnection.ParseMoneyReward"
+    };
+    for (size_t i = 0; i < sizeof(triggers) / sizeof(triggers[0]); i++)
+        if (strcmp(slot->label, triggers[i]) == 0)
+            slot->trigger = 1;
+}
+
 static void append(char *line, size_t *used, const char *format, ...)
     __attribute__((format(printf, 3, 4)));
 static void append(char *line, size_t *used, const char *format, ...)
@@ -191,7 +392,7 @@ static uint64_t arg_raw(const LunyxTraceFrame *frame, LunyxArgLoc loc)
 static void slot_format(const TraceSlot *slot, LunyxKind kind, uint64_t raw,
                         int is_this, char *out, size_t capacity)
 {
-    if (slot->deep && !is_this && kind == LUNYX_KIND_OBJECT)
+    if (g_deep_on && slot->deep && !is_this && kind == LUNYX_KIND_OBJECT)
         lunyx_reflect_format_deep(&g_reflect, raw, 3, out, capacity);
     else
         lunyx_reflect_format(&g_reflect, kind, raw,
@@ -210,8 +411,58 @@ static void *trace_enter(LunyxTraceFrame *frame)
 
     __atomic_add_fetch(&g_inflight, 1, __ATOMIC_SEQ_CST);
     unsigned call = __atomic_add_fetch(&slot->calls, 1, __ATOMIC_SEQ_CST);
+    int32_t net_code = 0;
+    uint32_t net_count = 0;
 
-    if (call > slot->limit) {
+    if (slot->trigger) {
+        g_window_until = sceKernelGetProcessTime() + WINDOW_US;
+        g_window_bodies = WINDOW_BODIES;
+    }
+
+    if (slot->net) {
+        /* Caminho quente: so o codigo (inteiro) e uma contagem. */
+        LunyxArgLoc locs0[LUNYX_TRACE_MAX_PARAMS];
+        uint64_t raw = 0;
+        int have = 0;
+
+        if (slot->code_from_object) {
+            if (frame->gp[1] && g_reflect.field_get_value)
+                have = lunyx_reflect_field_scalar(&g_reflect,
+                           (void *)(uintptr_t)frame->gp[1], slot->code_field_a,
+                           slot->code_field_b, &slot->code_cache, &raw);
+        } else if (lunyx_trace_assign(slot->kinds, slot->argc, slot->is_instance,
+                                      locs0) >= 1) {
+            raw = arg_raw(frame, locs0[0]);
+            have = 1;
+        }
+        net_code = have ? (int32_t)(raw & 0xffffffffu) : -1;
+        if (have && slot->kinds[0] == LUNYX_KIND_U8 && !slot->code_from_object)
+            net_code = (int32_t)(raw & 0xffu);
+        net_count = code_bump((unsigned)(slot - g_slots), net_code);
+
+        int noisy = is_noisy(slot, net_code);
+        int body = 0;
+        if (!noisy && net_count != 0 && g_deep_on) {
+            if (net_count <= NET_BODY_FIRST)
+                body = 1;
+            else if (sceKernelGetProcessTime() < g_window_until &&
+                     __atomic_sub_fetch(&g_window_bodies, 1, __ATOMIC_SEQ_CST) >= 0)
+                body = 1;
+        }
+        if (!body) {
+            uint64_t seq = __atomic_add_fetch(&g_sequence, 1, __ATOMIC_SEQ_CST);
+            if (net_count != 0 &&
+                (noisy ? (net_count <= 3 || net_count % 200 == 0)
+                       : (net_count <= NET_SHORT_FIRST ||
+                          net_count % NET_SHORT_EVERY == 0)))
+                ring_push((unsigned)(slot - g_slots), seq, net_code, net_count,
+                          noisy);
+            frame->seq = 0;
+            return slot_original(slot);
+        }
+    }
+
+    if (!slot->net && call > slot->limit) {
         /* Metodo chamado o tempo todo: so marca marcos redondos. */
         if (call == 1000 || call == 10000 || call == 100000 || call == 1000000)
             log_printf("[t=%llu] COUNT %s calls=%u (per-call lines stopped after %u)",
@@ -223,6 +474,17 @@ static void *trace_enter(LunyxTraceFrame *frame)
 
     uint64_t sequence = __atomic_add_fetch(&g_sequence, 1, __ATOMIC_SEQ_CST);
     frame->seq = sequence;
+
+    if (slot->net) {
+        /* Mantem a ordem e deixa uma pista no arquivo caso a leitura do
+         * corpo derrube o jogo: a ultima linha seria esta ENTER. */
+        lunyx_trace_flush();
+        log_printf("[t=%llu #%llu] ENTER %s %s=%d n=%u (reading body)",
+                   (unsigned long long)sceKernelGetProcessTime(),
+                   (unsigned long long)sequence, slot->label,
+                   slot->code_name ? slot->code_name : "code", (int)net_code,
+                   (unsigned)net_count);
+    }
 
     char line[TRACE_LINE_MAX];
     size_t used = 0;
@@ -323,6 +585,7 @@ static int describe(TraceSlot *slot, const void *method, const char *klass_name,
     slot->limit = slot->deep ? LUNYX_TRACE_NET_LOG_LIMIT : LUNYX_TRACE_LOG_LIMIT;
     slot->expand_this = strncmp(klass_name, "Fish", 4) == 0 ||
                         strstr(klass_name, "RodSlot") != NULL;
+    classify_slot(slot, klass_name, method_name);
     return 1;
 }
 
@@ -475,6 +738,17 @@ static void install_one(const char *assembly, const char *namespaze,
         return;
     }
 
+    if (!g_net_on) {
+        TraceSlot probe;
+        memset(&probe, 0, sizeof(probe));
+        snprintf(probe.label, sizeof(probe.label), "%s.%s", class_name, method_name);
+        classify_slot(&probe, class_name, method_name);
+        if (probe.net) {
+            log_printf("SKIP %s: net=0 in lunyx_trace.txt", probe.label);
+            return;
+        }
+    }
+
     void *klass = strchr(class_name, '.')
                       ? NULL
                       : lunyx_il2cpp_find_class(assembly, namespaze, class_name);
@@ -552,6 +826,9 @@ static size_t read_config_file(LunyxTraceEntry *out, size_t max)
     text[size] = '\0';
     if (strstr(text, "mode=swap"))
         g_use_detour = 0;
+    lunyx_trace_parse_switch(text, (size_t)size, "net", &g_net_on);
+    lunyx_trace_parse_switch(text, (size_t)size, "deep", &g_deep_on);
+    lunyx_trace_parse_switch(text, (size_t)size, "watch", &g_watch_on);
     return lunyx_trace_parse_text(text, (size_t)size, out, max);
 }
 
@@ -616,6 +893,9 @@ void lunyx_trace_install(void)
     log_printf("=== LUNYX trace session (t=%llu) ===",
                (unsigned long long)sceKernelGetProcessTime());
 
+    log_printf("SWITCHES net=%d deep=%d watch=%d mode=%s", g_net_on, g_deep_on,
+               g_watch_on, g_use_detour ? "code" : "swap");
+
     lunyx_trace_stub_set_handlers(trace_enter, trace_leave);
 
     for (size_t i = 0; i < LUNYX_TRACE_UNSET_COUNT; i++)
@@ -670,6 +950,7 @@ void lunyx_trace_stop(void)
         final_printf("[LUNYX][TRACE] %u call(s) still inside at unload.\n",
                      g_inflight);
 
+    lunyx_trace_flush();
     for (unsigned i = 0; i < g_slot_count; i++)
         log_printf("SUMMARY %s calls=%u", g_slots[i].label, g_slots[i].calls);
 
