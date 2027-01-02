@@ -23,6 +23,7 @@ static const struct {
     F("il2cpp_class_get_name", class_name, LUNYX_GROUP_DUMP | LUNYX_GROUP_TRACE),
     F("il2cpp_class_get_namespace", class_namespace, LUNYX_GROUP_DUMP),
     F("il2cpp_class_get_parent", class_parent, LUNYX_GROUP_DUMP),
+    F("il2cpp_class_get_declaring_type", class_declaring_type, 0),
     F("il2cpp_class_get_methods", class_methods, LUNYX_GROUP_DUMP),
     F("il2cpp_class_get_fields", class_fields, LUNYX_GROUP_DUMP | LUNYX_GROUP_TRACE),
     F("il2cpp_method_get_name", method_name, LUNYX_GROUP_DUMP),

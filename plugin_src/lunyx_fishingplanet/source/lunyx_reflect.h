@@ -25,6 +25,7 @@ typedef struct {
     const char *(*class_name)(const void *klass);
     const char *(*class_namespace)(const void *klass);
     const void *(*class_parent)(const void *klass);
+    const void *(*class_declaring_type)(const void *klass);
     const void *(*class_methods)(const void *klass, void **iter);
     const void *(*class_fields)(const void *klass, void **iter);
     const char *(*method_name)(const void *method);

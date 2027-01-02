@@ -44,6 +44,7 @@ static const LunyxSymbol g_symbols[] = {
     {"il2cpp_image_get_class"},
     {"il2cpp_class_get_namespace"},
     {"il2cpp_class_get_parent"},
+    {"il2cpp_class_get_declaring_type"},
     {"il2cpp_class_get_methods"},
     {"il2cpp_class_get_fields"},
     {"il2cpp_class_from_type"},

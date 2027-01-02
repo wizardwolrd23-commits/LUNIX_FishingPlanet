@@ -27,6 +27,8 @@ static const DiagTarget g_targets[] = {
 
 #define CANDIDATES_PATH GOLDHEN_PATH "/lunyx_candidates.txt"
 #define CANDIDATES_PART CANDIDATES_PATH ".part"
+#define BITE_PATH GOLDHEN_PATH "/lunyx_bite_names.txt"
+#define BITE_PART BITE_PATH ".part"
 
 /* Nomes vistos nos strings do metadata do PS4 (informados pelo usuario). */
 static const char *const g_seen_names[] = {
@@ -45,8 +47,17 @@ static LunyxFile g_dump;
 static LunyxFile g_candidates;
 static unsigned g_candidate_lines;
 
+/* Palavras do passo de mordida. "Bite" e o nome que o jogo ja usa no codigo
+ * do plugin (estado FishBite); as outras duas vem do pedido do usuario. */
+static const char *const g_bite_words[] = { "Bite", "PredatorSwim", "FishSwim" };
+#define BITE_COUNT (sizeof(g_bite_words) / sizeof(g_bite_words[0]))
+
+static int g_bite_pass;    /* 1 = so procura palavras de mordida */
+
 static int is_candidate(const char *name)
 {
+    if (g_bite_pass)
+        return lunyx_name_matches_any(name, g_bite_words, BITE_COUNT);
     return lunyx_name_matches_any(name, g_seen_names, SEEN_COUNT) ||
            lunyx_name_matches_any(name, g_extra_words, EXTRA_COUNT);
 }
@@ -59,6 +70,7 @@ static void candidate(const char *image, const char *klass, const char *kind,
         return;
     ++g_candidate_lines;
     lunyx_file_printf(&g_candidates, "%c %s | %s | %s %s%s\n",
+                      !g_bite_pass &&
                       lunyx_name_matches_any(name, g_seen_names, SEEN_COUNT)
                           ? '*' : ' ',
                       image, klass, kind, name, detail ? detail : "");
@@ -142,7 +154,7 @@ static void dump_methods(const LunyxReflect *r, const DiagTarget *target,
 
 /* 1 = dump completo e renomeado; 0 = falhou ou foi interrompido. */
 static int dump_image(const LunyxReflect *r, const DiagTarget *target,
-                      volatile int *stop, size_t *class_total)
+                      volatile int *stop, size_t *class_total, int write_dump)
 {
     char part[160];
     snprintf(part, sizeof(part), "%s.part", target->path);
@@ -161,7 +173,7 @@ static int dump_image(const LunyxReflect *r, const DiagTarget *target,
         return 0;
     }
 
-    if (!lunyx_file_open(&g_dump, part, 0))
+    if (write_dump && !lunyx_file_open(&g_dump, part, 0))
         return 0;
 
     lunyx_file_printf(&g_dump,
@@ -172,8 +184,10 @@ static int dump_image(const LunyxReflect *r, const DiagTarget *target,
     size_t written = 0;
     for (size_t i = 0; i < count; i++) {
         if (*stop) {
-            lunyx_file_close(&g_dump);
-            sceKernelUnlink(part);
+            if (write_dump) {
+                lunyx_file_close(&g_dump);
+                sceKernelUnlink(part);
+            }
             return 0;
         }
 
@@ -202,6 +216,11 @@ static int dump_image(const LunyxReflect *r, const DiagTarget *target,
         ++written;
     }
 
+    if (!write_dump) {
+        *class_total += written;
+        return 1;
+    }
+
     int ok = lunyx_file_close(&g_dump);
     if (!ok) {
         final_printf("[LUNYX][DUMP] Write failed for %s\n", part);
@@ -219,18 +238,9 @@ static int dump_image(const LunyxReflect *r, const DiagTarget *target,
     return 1;
 }
 
-void lunyx_diag_run(volatile int *stop)
+static void run_dump(const LunyxReflect *rp, volatile int *stop)
 {
-    LunyxReflect r;
-    const char *missing = NULL;
-
-    if (!lunyx_reflect_load(&r, LUNYX_GROUP_DUMP, &missing)) {
-        char message[96];
-        snprintf(message, sizeof(message), "DUMP OFF, MISSING: %s", missing);
-        NotifyStatic(TEX_ICON_SYSTEM, message);
-        final_printf("[LUNYX][DUMP] Disabled, symbol missing: %s\n", missing);
-        return;
-    }
+    LunyxReflect r = *rp;
 
     int pending = 0;
     for (size_t t = 0; t < DIAG_TARGET_COUNT; t++)
@@ -255,7 +265,7 @@ void lunyx_diag_run(volatile int *stop)
     for (size_t t = 0; t < DIAG_TARGET_COUNT && !*stop; t++) {
         if (lunyx_file_exists(g_targets[t].path))
             continue;
-        done += (unsigned)dump_image(&r, &g_targets[t], stop, &classes);
+        done += (unsigned)dump_image(&r, &g_targets[t], stop, &classes, 1);
     }
 
     if (g_candidate_lines >= DIAG_MAX_CANDIDATES)
@@ -274,4 +284,50 @@ void lunyx_diag_run(volatile int *stop)
                  done, (unsigned)classes, candidates_ok ? "" : " (CAND ERR)");
         NotifyStatic(TEX_ICON_SYSTEM, message);
     }
+}
+
+/* Lista pequena so com nomes de mordida. Roda uma vez (apague o arquivo para
+ * refazer) e nao depende de o dump grande ja existir. */
+static void run_bite_names(const LunyxReflect *r, volatile int *stop)
+{
+    if (lunyx_file_exists(BITE_PATH))
+        return;
+
+    g_bite_pass = 1;
+    g_candidate_lines = 0;
+    if (lunyx_file_open(&g_candidates, BITE_PART, 0)) {
+        lunyx_file_printf(&g_candidates,
+            "# LUNYX bite names. Words: Bite, PredatorSwim, FishSwim.\n"
+            "# Format: image | class | F(field) or M(method) name details\n");
+
+        size_t classes = 0;
+        unsigned done = 0;
+        for (size_t t = 0; t < DIAG_TARGET_COUNT && !*stop; t++)
+            done += (unsigned)dump_image(r, &g_targets[t], stop, &classes, 0);
+
+        int ok = lunyx_file_close(&g_candidates);
+        if (ok && done > 0 && !*stop && sceKernelRename(BITE_PART, BITE_PATH) == 0)
+            NotifyStatic(TEX_ICON_SYSTEM, "BITE NAMES FILE DONE");
+        else
+            sceKernelUnlink(BITE_PART);
+    }
+    g_bite_pass = 0;
+}
+
+void lunyx_diag_run(volatile int *stop)
+{
+    LunyxReflect r;
+    const char *missing = NULL;
+
+    if (!lunyx_reflect_load(&r, LUNYX_GROUP_DUMP, &missing)) {
+        char message[96];
+        snprintf(message, sizeof(message), "DUMP OFF, MISSING: %s", missing);
+        NotifyStatic(TEX_ICON_SYSTEM, message);
+        final_printf("[LUNYX][DUMP] Disabled, symbol missing: %s\n", missing);
+        return;
+    }
+
+    run_dump(&r, stop);
+    if (!*stop)
+        run_bite_names(&r, stop);
 }

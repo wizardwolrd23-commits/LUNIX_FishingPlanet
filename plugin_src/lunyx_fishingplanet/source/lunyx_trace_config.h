@@ -27,7 +27,8 @@ static const LunyxTraceDefault g_trace_defaults[] = {
     /* captura */
     { "Assembly-CSharp.dll", NULL, "Game", "ConfirmFishBite", 1 },
     { "Assembly-CSharp.dll", NULL, "Game", "CatchFish", 2 },
-    { "Assembly-CSharp.dll", NULL, "RodSlot", "OnFishCaught", 0 },
+    { "Assembly-CSharp.dll", NULL, "GameActionAdapter", "ConfirmFishBite", 0 },
+    { "Assembly-CSharp.dll", NULL, "GameFactory.RodSlot", "OnFishCaught", 0 },
     { "Assembly-CSharp.dll", NULL, "CatchedFishInfoHandler", "FishSpawnerFishCaught", 2 },
     /* guardar / soltar */
     { "Assembly-CSharp.dll", NULL, "CatchedFishInfoHandler", "KeepnetOnClick", 0 },
@@ -60,6 +61,12 @@ static const LunyxTraceDefault g_trace_unset[] = {
 
 #define LUNYX_TRACE_DEFAULT_COUNT \
     (sizeof(g_trace_defaults) / sizeof(g_trace_defaults[0]))
+
+/* 1 = hook no codigo nativo do metodo (pega chamada direta); 0 = so troca do
+ * ponteiro no MethodInfo. Um metodo cujo inicio nao da para copiar com
+ * seguranca cai sozinho na troca de ponteiro. O arquivo lunyx_trace.txt pode
+ * forcar a troca com uma linha "mode=swap". */
+#define LUNYX_TRACE_USE_DETOUR 1
 
 /* Limites do logger. Escolha minha, sem base no jogo. */
 #define LUNYX_TRACE_LOG_LIMIT 300      /* chamadas gravadas por metodo */

@@ -13,6 +13,14 @@
 /* Chamar na thread do worker do IL2CPP, depois do dump. */
 void lunyx_trace_install(void);
 
+/* 1 enquanto o log esta aberto. */
+int lunyx_trace_active(void);
+
+/* Uma linha com hora (mesmo relogio das chamadas) em lunyx_trace_log.txt.
+ * Pode ser chamada de qualquer thread. Sem log aberto, nao faz nada. */
+void lunyx_trace_note(const char *format, ...)
+    __attribute__((format(printf, 1, 2)));
+
 /* Restaura os ponteiros e fecha o log. Seguro chamar sem install. */
 void lunyx_trace_stop(void);
 

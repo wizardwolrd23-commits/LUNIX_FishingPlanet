@@ -9,7 +9,7 @@ _Static_assert(offsetof(LunyxTraceFrame, ret_gp) == 240, "frame ret_gp");
 _Static_assert(offsetof(LunyxTraceFrame, ret_xmm) == 256, "frame ret_xmm");
 _Static_assert(offsetof(LunyxTraceFrame, slot) == 288, "frame slot");
 _Static_assert(sizeof(LunyxTraceFrame) == 304, "frame size");
-_Static_assert(LUNYX_TRACE_SLOTS == 16, "entry table below has 16 entries");
+_Static_assert(LUNYX_TRACE_SLOTS == 32, "entry table below has 32 entries");
 
 __attribute__((visibility("hidden"), used))
 LunyxTraceEnterFn lunyx_trace_enter_ptr;
@@ -30,6 +30,8 @@ __asm__(
     "lunyx_trace_entries:\n"
     E(0) E(1) E(2) E(3) E(4) E(5) E(6) E(7)
     E(8) E(9) E(10) E(11) E(12) E(13) E(14) E(15)
+    E(16) E(17) E(18) E(19) E(20) E(21) E(22) E(23)
+    E(24) E(25) E(26) E(27) E(28) E(29) E(30) E(31)
     ".p2align 4\n"
     ".hidden lunyx_trace_common\n"
     "lunyx_trace_common:\n"

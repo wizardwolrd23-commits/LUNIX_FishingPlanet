@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include <orbis/libkernel.h>
+#include <HDE64.h>
 
 #include "plugin_common.h"
 #include "lunyx_file.h"
@@ -28,6 +29,8 @@ static const char g_template[] =
     "# LUNYX trace list. One method per line, no spaces needed:\n"
     "#   assembly|namespace|class|method|argc\n"
     "# namespace may be empty. argc -1 means any argument count.\n"
+    "# Add a line mode=swap to turn the code hook off (pointer swap only).\n"
+    "# A nested class is written Outer.Inner, for example GameFactory.RodSlot.\n"
     "# Fill this from lunyx_candidates.txt. Example (NOT a real name):\n"
     "# Assembly-CSharp.dll||SomeClass|SomeMethod|-1\n";
 
@@ -45,6 +48,8 @@ typedef struct {
     const char *param_names[LUNYX_TRACE_MAX_PARAMS];
     const void *method;
     volatile unsigned calls;
+    volatile int detoured;     /* 1 = hook no codigo; original = det.StubPtr */
+    Detour det;
 } TraceSlot;
 
 static TraceSlot g_slots[LUNYX_TRACE_SLOTS];
@@ -55,11 +60,14 @@ static volatile int g_installed;
 static volatile unsigned g_inflight;
 static volatile uint64_t g_sequence;
 static LunyxTraceEntry g_entries[TRACE_MAX_ENTRIES];
+static int g_use_detour = LUNYX_TRACE_USE_DETOUR;
 
 static void log_line(const char *text, size_t length)
 {
-    if (g_log_fd >= 0 && length > 0)
-        sceKernelWrite(g_log_fd, text, length);
+    int32_t fd = g_log_fd;      /* uma leitura so: stop pode zerar a qualquer hora */
+
+    if (fd >= 0 && length > 0)
+        sceKernelWrite(fd, text, length);
 }
 
 static void log_printf(const char *format, ...)
@@ -78,6 +86,33 @@ static void log_printf(const char *format, ...)
         n = (int)sizeof(line) - 2;
     line[n++] = '\n';
     log_line(line, (size_t)n);
+}
+
+int lunyx_trace_active(void)
+{
+    return g_log_fd >= 0;
+}
+
+void lunyx_trace_note(const char *format, ...)
+{
+    char line[TRACE_LINE_MAX];
+    va_list args;
+
+    if (g_log_fd < 0)
+        return;
+
+    int used = snprintf(line, sizeof(line) - 2, "[t=%llu] NOTE ",
+                        (unsigned long long)sceKernelGetProcessTime());
+    va_start(args, format);
+    int n = vsnprintf(line + used, sizeof(line) - 2 - (size_t)used, format, args);
+    va_end(args);
+    if (n < 0)
+        return;
+    used += n;
+    if (used > (int)sizeof(line) - 2)
+        used = (int)sizeof(line) - 2;
+    line[used++] = '\n';
+    log_line(line, (size_t)used);
 }
 
 static void append(char *line, size_t *used, const char *format, ...)
@@ -118,6 +153,12 @@ static uint64_t arg_raw(const LunyxTraceFrame *frame, LunyxArgLoc loc)
     return value;
 }
 
+/* No hook de codigo, StubPtr e gravado pelo SDK antes de alterar o metodo. */
+static void *slot_original(TraceSlot *slot)
+{
+    return slot->detoured ? slot->det.StubPtr : slot->original;
+}
+
 static void *trace_enter(LunyxTraceFrame *frame)
 {
     TraceSlot *slot = &g_slots[frame->slot % LUNYX_TRACE_SLOTS];
@@ -132,7 +173,7 @@ static void *trace_enter(LunyxTraceFrame *frame)
                        (unsigned long long)sceKernelGetProcessTime(),
                        slot->label, call, (unsigned)LUNYX_TRACE_LOG_LIMIT);
         frame->seq = 0;
-        return slot->original;
+        return slot_original(slot);
     }
 
     uint64_t sequence = __atomic_add_fetch(&g_sequence, 1, __ATOMIC_SEQ_CST);
@@ -150,7 +191,8 @@ static void *trace_enter(LunyxTraceFrame *frame)
     char text[TRACE_LINE_MAX / 2];
 
     if (slot->is_instance) {
-        lunyx_reflect_format(&g_reflect, LUNYX_KIND_OBJECT, frame->gp[0], 1,
+        /* Sem campos: 'this' costuma ser uma tela com dezenas de campos. */
+        lunyx_reflect_format(&g_reflect, LUNYX_KIND_OBJECT, frame->gp[0], 0,
                              text, sizeof(text));
         append(line, &used, " this=%s", text);
     }
@@ -171,7 +213,7 @@ static void *trace_enter(LunyxTraceFrame *frame)
     line[used++] = '\n';
     log_line(line, used);
 
-    return slot->original;
+    return slot_original(slot);
 }
 
 static void trace_leave(LunyxTraceFrame *frame)
@@ -231,6 +273,114 @@ static int describe(TraceSlot *slot, const void *method, const char *klass_name,
     return 1;
 }
 
+/* Procura classe aninhada ("Externa.Interna") ou sem namespace que
+ * il2cpp_class_from_name nao acha. Varre a imagem; 1a ocorrencia vale. */
+static void *find_class_scan(const char *assembly, const char *wanted)
+{
+    const void *image = lunyx_reflect_find_image(&g_reflect, assembly);
+    char outer[LUNYX_TRACE_TEXT_MAX] = "";
+    const char *inner = wanted;
+    const char *dot = strrchr(wanted, '.');
+
+    if (dot) {
+        size_t n = (size_t)(dot - wanted);
+        if (n >= sizeof(outer))
+            return NULL;
+        memcpy(outer, wanted, n);
+        outer[n] = '\0';
+        inner = dot + 1;
+    }
+    if (!image || !g_reflect.image_class_count || !g_reflect.image_class ||
+        !g_reflect.class_name)
+        return NULL;
+    if (outer[0] && !g_reflect.class_declaring_type)
+        return NULL;
+
+    size_t count = g_reflect.image_class_count(image);
+    for (size_t i = 0; i < count && i < 200000; i++) {
+        const void *klass = g_reflect.image_class(image, i);
+        const char *name = klass ? g_reflect.class_name(klass) : NULL;
+        if (!name || strcmp(name, inner) != 0)
+            continue;
+        if (!outer[0])
+            return (void *)(uintptr_t)klass;
+        const void *declaring = g_reflect.class_declaring_type(klass);
+        const char *declaring_name = declaring ? g_reflect.class_name(declaring)
+                                               : NULL;
+        if (declaring_name && strcmp(declaring_name, outer) == 0)
+            return (void *)(uintptr_t)klass;
+    }
+    return NULL;
+}
+
+/* O SDK copia o inicio da funcao sem ajustar nada. So aceita se os primeiros
+ * bytes (o que o salto de 14 bytes cobre) nao tem desvio relativo, acesso
+ * relativo a RIP nem retorno. 1 = seguro; senao 0 e 'why' diz o motivo. */
+static int prologue_safe(const uint8_t *code, const char **why)
+{
+    size_t offset = 0;
+
+    while (offset < 14) {
+        hde64s hs;
+        unsigned length = hde64_disasm(code + offset, &hs);
+
+        if (length == 0 || (hs.flags & F_ERROR)) {
+            *why = "undecodable bytes";
+            return 0;
+        }
+        if (hs.flags & F_RELATIVE) {
+            *why = "relative branch in first bytes";
+            return 0;
+        }
+        if ((hs.flags & F_MODRM) && hs.modrm_mod == 0 && hs.modrm_rm == 5) {
+            *why = "RIP-relative access in first bytes";
+            return 0;
+        }
+        if (hs.opcode == 0xc3 || hs.opcode == 0xc2 || hs.opcode == 0xcc) {
+            *why = "function too short";
+            return 0;
+        }
+        offset += length;
+    }
+    return 1;
+}
+
+static void log_bytes(const char *label, const uint8_t *code)
+{
+    char hex[3 * 32 + 1];
+
+    for (size_t i = 0; i < 32; i++)
+        snprintf(hex + i * 3, 4, "%02x ", code[i]);
+    log_printf("BYTES %s @%p: %s", label, (const void *)code, hex);
+}
+
+/* Tenta o hook no codigo. 1 = feito; 0 = nada foi alterado. */
+static int hook_code(TraceSlot *slot, void *entry)
+{
+    const char *why = NULL;
+
+    if (!g_use_detour)
+        return 0;
+    log_bytes(slot->label, (const uint8_t *)slot->original);
+    if (!prologue_safe((const uint8_t *)slot->original, &why)) {
+        log_printf("NO CODE HOOK %s: %s; using pointer swap", slot->label, why);
+        return 0;
+    }
+
+    Detour_Construct(&slot->det, DetourMode_x64);
+    slot->detoured = 1;
+    void *stub = Detour_DetourFunction(&slot->det, (uint64_t)(uintptr_t)slot->original,
+                                       entry);
+    if (!stub) {
+        /* O SDK so falha antes de alterar o metodo. */
+        slot->detoured = 0;
+        log_printf("NO CODE HOOK %s: SDK refused; using pointer swap",
+                   slot->label);
+        return 0;
+    }
+    return 1;
+}
+
 static void install_one(const char *assembly, const char *namespaze,
                         const char *class_name, const char *method_name,
                         int argc)
@@ -241,7 +391,11 @@ static void install_one(const char *assembly, const char *namespaze,
         return;
     }
 
-    void *klass = lunyx_il2cpp_find_class(assembly, namespaze, class_name);
+    void *klass = strchr(class_name, '.')
+                      ? NULL
+                      : lunyx_il2cpp_find_class(assembly, namespaze, class_name);
+    if (!klass)
+        klass = find_class_scan(assembly, class_name);
     if (!klass) {
         log_printf("NOT FOUND class %s in %s", class_name, assembly);
         return;
@@ -275,20 +429,27 @@ static void install_one(const char *assembly, const char *namespaze,
     if (!entry)
         return;
 
-    /* Tudo pronto antes de publicar o ponteiro novo. */
+    /* Tudo pronto antes de publicar o hook. */
     ++g_slot_count;
+    if (hook_code(slot, entry)) {
+        log_printf("HOOKED(code) %s argc=%u instance=%d ret_kind=%d function=%p stub=%p",
+                   slot->label, (unsigned)slot->argc, slot->is_instance,
+                   (int)slot->ret_kind, slot->original, slot->det.StubPtr);
+        return;
+    }
+
     if (slots[1] == slot->original)
         __atomic_store_n(&slots[1], entry, __ATOMIC_SEQ_CST);
     __atomic_store_n(&slots[0], entry, __ATOMIC_SEQ_CST);
 
-    log_printf("HOOKED %s argc=%u instance=%d ret_kind=%d original=%p",
+    log_printf("HOOKED(swap) %s argc=%u instance=%d ret_kind=%d original=%p",
                slot->label, (unsigned)slot->argc, slot->is_instance,
                (int)slot->ret_kind, slot->original);
 }
 
 static size_t read_config_file(LunyxTraceEntry *out, size_t max)
 {
-    static char text[4096];
+    static char text[4097];
     int32_t fd = sceKernelOpen(TRACE_CONFIG_PATH, 0, 0);
 
     if (fd < 0) {
@@ -304,6 +465,9 @@ static size_t read_config_file(LunyxTraceEntry *out, size_t max)
     sceKernelClose(fd);
     if (size <= 0)
         return 0;
+    text[size] = '\0';
+    if (strstr(text, "mode=swap"))
+        g_use_detour = 0;
     return lunyx_trace_parse_text(text, (size_t)size, out, max);
 }
 
@@ -376,6 +540,12 @@ void lunyx_trace_stop(void)
         TraceSlot *slot = &g_slots[i];
         void *entry = lunyx_trace_stub_entry(i);
 
+        if (slot->detoured) {
+            /* Os bytes voltam; o stub do SDK fica, pois uma chamada em curso
+             * pode estar nele. */
+            Detour_RestoreFunction(&slot->det);
+            continue;
+        }
         if (slot->slots[1] == entry)
             __atomic_store_n(&slot->slots[1], slot->original, __ATOMIC_SEQ_CST);
         if (slot->slots[0] == entry)
@@ -394,8 +564,8 @@ void lunyx_trace_stop(void)
     for (unsigned i = 0; i < g_slot_count; i++)
         log_printf("SUMMARY %s calls=%u", g_slots[i].label, g_slots[i].calls);
 
-    if (g_log_fd >= 0) {
-        sceKernelClose(g_log_fd);
-        g_log_fd = -1;
-    }
+    int32_t fd = g_log_fd;
+    g_log_fd = -1;
+    if (fd >= 0)
+        sceKernelClose(fd);
 }

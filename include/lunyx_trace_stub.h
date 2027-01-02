@@ -8,7 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define LUNYX_TRACE_SLOTS 16
+#define LUNYX_TRACE_SLOTS 32
 
 typedef struct {
     uint64_t gp[6];          /* rdi rsi rdx rcx r8 r9              off   0 */
