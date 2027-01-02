@@ -618,3 +618,22 @@ size_t lunyx_reflect_format_deep(const LunyxReflect *r, uint64_t object,
     deep_object(r, &b, (void *)(uintptr_t)object, depth);
     return b.length;
 }
+
+void *lunyx_reflect_field_ref(const LunyxReflect *r, void *object, const char *name)
+{
+    if (!object || !name || !r->object_class || !r->class_fields ||
+        !r->field_name || !r->field_flags || !r->field_get_value ||
+        !r->class_parent || !r->field_type)
+        return NULL;
+    if (!lunyx_ptr_plausible((uint64_t)(uintptr_t)object))
+        return NULL;
+
+    const void *klass = r->object_class(object);
+    const void *field = klass ? find_field(r, klass, name, NULL) : NULL;
+    if (!field || lunyx_reflect_classify(r, r->field_type(field)) != LUNYX_KIND_OBJECT)
+        return NULL;
+
+    void *value = NULL;
+    r->field_get_value(object, field, &value);
+    return lunyx_ptr_plausible((uint64_t)(uintptr_t)value) ? value : NULL;
+}

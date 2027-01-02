@@ -32,6 +32,10 @@ void lunyx_trace_note(const char *format, ...)
 size_t lunyx_trace_describe_object(void *object, char *out, size_t capacity,
                                    int skip_floats);
 
+/* Campo de referencia pelo nome (ex.: o "<AttackingFish>k__BackingField" do
+ * anzol); NULL sem log ativo ou sem o campo. */
+void *lunyx_trace_read_ref_field(void *object, const char *name);
+
 /* Restaura os ponteiros e fecha o log. Seguro chamar sem install. */
 void lunyx_trace_stop(void);
 

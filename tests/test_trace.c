@@ -22,9 +22,14 @@ static void test_parse(void)
     assert(lunyx_trace_parse_line(ok, strlen(ok), &e));
     assert(strcmp(e.namespaze, "N.S") == 0 && e.argc == -1);
 
+    const char *six = "A.dll|N|C|M|2|ParameterDictionary";
+    assert(lunyx_trace_parse_line(six, strlen(six), &e) && e.argc == 2 &&
+           strcmp(e.sig, "ParameterDictionary") == 0);
+    assert(lunyx_trace_parse_line("A.dll||C|M|1", 12, &e) && e.sig[0] == '\0');
+
     const char *bad[] = {
         "", "# comment|a|b|c|1", "A.dll||C|M", "A.dll||C|M|x", "A.dll||C|M|99",
-        "||C|M|1", "A.dll||C||1", "A.dll||C|M|-2", "A.dll||C|M|1|extra", "a|b|c|d|-"
+        "||C|M|1", "A.dll||C||1", "A.dll||C|M|-2", "A.dll||C|M|1|x|y", "a|b|c|d|-"
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
         assert(!lunyx_trace_parse_line(bad[i], strlen(bad[i]), &e));

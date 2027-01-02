@@ -21,6 +21,7 @@ typedef struct {
     const char *class_name;    /* LUNYX_UNSET = nao registrar */
     const char *method;
     int argc;                  /* -1 = qualquer */
+    const char *sig;           /* NULL ou texto de um tipo de parametro (sobrecarga) */
 } LunyxTraceDefault;
 
 static const LunyxTraceDefault g_trace_defaults[] = {
@@ -46,6 +47,17 @@ static const LunyxTraceDefault g_trace_defaults[] = {
     { "Assembly-CSharp.dll", "FishAI", "FishAi", "PredatorSwim", 0 },
     { "Assembly-CSharp.dll", NULL, "GameFactory.RodSlot", "OnSendFishBiteConfirmRequest", 1 },
     { "Assembly-CSharp.dll", NULL, "GameFactory.RodSlot", "OnResetFishBiteConfirmRequest", 0 },
+    /* caminho de rede: o que o jogo envia e recebe (nomes de
+     * lunyx_photon_names.txt). LoadbalancingPeer.SendOperation tem duas
+     * sobrecargas com 3 parametros; "sig" escolhe cada uma pelo tipo. */
+    { "Assembly-CSharp.dll", "ExitGames.Client.Photon", "LoadbalancingPeer", "SendOperation", 3, "ParameterDictionary" },
+    { "Assembly-CSharp.dll", "ExitGames.Client.Photon", "LoadbalancingPeer", "SendOperation", 3, "Dictionary<System.Byte" },
+    { "Assembly-CSharp.dll", NULL, "PhotonServerConnection", "Request", 1, NULL },
+    { "Assembly-CSharp.dll", NULL, "PhotonServerConnection", "Execute", 1, NULL },
+    { "Assembly-CSharp.dll", NULL, "PhotonServerConnection", "SendGameAction", 1, "GameActionType" },
+    { "Assembly-CSharp.dll", NULL, "PhotonServerConnection", "SendGameAction", 2, "GameActionCode" },
+    { "Assembly-CSharp.dll", NULL, "PhotonServerConnection", "OnOperationResponse", 1, NULL },
+    { "Assembly-CSharp.dll", NULL, "PhotonServerConnection", "OnEvent", 1, NULL },
     /* recompensa aplicada a partir da resposta do servidor */
     { "Assembly-CSharp.dll", NULL, "PhotonServerConnection", "ParseMoneyReward", 2 },
     { "Assembly-CSharp.dll", NULL, "PhotonServerConnection", "ParseInventoryExtReward", 2 },
@@ -77,6 +89,7 @@ static const LunyxTraceDefault g_trace_unset[] = {
 
 /* Limites do logger. Escolha minha, sem base no jogo. */
 #define LUNYX_TRACE_LOG_LIMIT 300      /* chamadas gravadas por metodo */
+#define LUNYX_TRACE_NET_LOG_LIMIT 1500 /* metodos de rede: mais linhas */
 #define LUNYX_TRACE_MAX_PARAMS 12
 
 #endif

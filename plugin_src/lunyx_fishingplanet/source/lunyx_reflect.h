@@ -90,4 +90,8 @@ size_t lunyx_reflect_format(const LunyxReflect *r, LunyxKind kind,
 size_t lunyx_reflect_format_deep(const LunyxReflect *r, uint64_t object,
                                  int depth, char *out, size_t capacity);
 
+/* Valor (ponteiro) de um campo de referencia pelo nome, procurando tambem nas
+ * classes base. NULL se nao existe, se nao e referencia ou se e nulo. */
+void *lunyx_reflect_field_ref(const LunyxReflect *r, void *object, const char *name);
+
 #endif

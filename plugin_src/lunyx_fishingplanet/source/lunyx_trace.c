@@ -53,6 +53,7 @@ typedef struct {
     volatile unsigned calls;
     volatile int detoured;     /* 1 = hook no codigo; original = det.StubPtr */
     int deep;                  /* argumentos/retorno lidos em profundidade */
+    unsigned limit;            /* linhas por chamada gravadas neste metodo */
     int expand_this;           /* "this" com campos simples */
     Detour det;
 } TraceSlot;
@@ -142,6 +143,13 @@ size_t lunyx_trace_describe_object(void *object, char *out, size_t capacity,
                                 capacity);
 }
 
+void *lunyx_trace_read_ref_field(void *object, const char *name)
+{
+    if (g_log_fd < 0)
+        return NULL;
+    return lunyx_reflect_field_ref(&g_reflect, object, name);
+}
+
 static void append(char *line, size_t *used, const char *format, ...)
     __attribute__((format(printf, 3, 4)));
 static void append(char *line, size_t *used, const char *format, ...)
@@ -203,12 +211,12 @@ static void *trace_enter(LunyxTraceFrame *frame)
     __atomic_add_fetch(&g_inflight, 1, __ATOMIC_SEQ_CST);
     unsigned call = __atomic_add_fetch(&slot->calls, 1, __ATOMIC_SEQ_CST);
 
-    if (call > LUNYX_TRACE_LOG_LIMIT) {
+    if (call > slot->limit) {
         /* Metodo chamado o tempo todo: so marca marcos redondos. */
         if (call == 1000 || call == 10000 || call == 100000 || call == 1000000)
             log_printf("[t=%llu] COUNT %s calls=%u (per-call lines stopped after %u)",
                        (unsigned long long)sceKernelGetProcessTime(),
-                       slot->label, call, (unsigned)LUNYX_TRACE_LOG_LIMIT);
+                       slot->label, call, slot->limit);
         frame->seq = 0;
         return slot_original(slot);
     }
@@ -310,7 +318,9 @@ static int describe(TraceSlot *slot, const void *method, const char *klass_name,
     snprintf(slot->label, sizeof(slot->label), "%s.%s", klass_name, method_name);
     /* Regras minhas, so de formato de log: respostas do servidor saem em
      * profundidade; "this" com campos para peixe e vara. */
-    slot->deep = strstr(klass_name, "PhotonServerConnection") != NULL;
+    slot->deep = strstr(klass_name, "PhotonServerConnection") != NULL ||
+                 strstr(klass_name, "Peer") != NULL;
+    slot->limit = slot->deep ? LUNYX_TRACE_NET_LOG_LIMIT : LUNYX_TRACE_LOG_LIMIT;
     slot->expand_this = strncmp(klass_name, "Fish", 4) == 0 ||
                         strstr(klass_name, "RodSlot") != NULL;
     return 1;
@@ -424,9 +434,40 @@ static int hook_code(TraceSlot *slot, void *entry)
     return 1;
 }
 
+/* Metodo por nome e argc; com 'sig', so o que tem um parametro cujo tipo
+ * contem esse texto (separa sobrecargas). NULL se nao achou. */
+static const void *find_method_sig(void *klass, const char *name, int argc,
+                                   const char *sig)
+{
+    if (!sig || !sig[0])
+        return lunyx_il2cpp_find_method(klass, name, argc);
+    if (!g_reflect.class_methods || !g_reflect.method_name)
+        return NULL;
+
+    void *iter = NULL;
+    for (int i = 0; i < 4000; i++) {
+        const void *method = g_reflect.class_methods(klass, &iter);
+        if (!method)
+            break;
+        const char *candidate = g_reflect.method_name(method);
+        uint32_t count = g_reflect.method_param_count(method);
+        if (!candidate || strcmp(candidate, name) != 0 ||
+            (argc >= 0 && (int)count != argc))
+            continue;
+        for (uint32_t p = 0; p < count; p++) {
+            char type[200];
+            lunyx_reflect_type_name(&g_reflect, g_reflect.method_param(method, p),
+                                    type, sizeof(type));
+            if (strstr(type, sig))
+                return method;
+        }
+    }
+    return NULL;
+}
+
 static void install_one(const char *assembly, const char *namespaze,
                         const char *class_name, const char *method_name,
-                        int argc)
+                        int argc, const char *sig)
 {
     if (g_slot_count >= LUNYX_TRACE_SLOTS) {
         log_printf("SKIP %s.%s: all %u entries used", class_name, method_name,
@@ -444,12 +485,12 @@ static void install_one(const char *assembly, const char *namespaze,
         return;
     }
 
-    const void *method = lunyx_il2cpp_find_method(klass, method_name, argc);
+    const void *method = find_method_sig(klass, method_name, argc, sig);
     void **slots = (void **)(uintptr_t)method;
     if (!method || !lunyx_ptr_plausible((uint64_t)(uintptr_t)method) ||
         !slots[0]) {
-        log_printf("NOT FOUND method %s.%s (argc %d)", class_name, method_name,
-                   argc);
+        log_printf("NOT FOUND method %s.%s (argc %d, sig %s)", class_name,
+                   method_name, argc, sig ? sig : "-");
         return;
     }
 
@@ -583,12 +624,12 @@ void lunyx_trace_install(void)
     for (size_t i = 0; i < LUNYX_TRACE_DEFAULT_COUNT; i++) {
         const LunyxTraceDefault *d = &g_trace_defaults[i];
         install_one(d->assembly, d->namespaze ? d->namespaze : "",
-                    d->class_name, d->method, d->argc);
+                    d->class_name, d->method, d->argc, d->sig);
     }
     for (size_t i = 0; i < file_count; i++)
         install_one(g_entries[i].assembly, g_entries[i].namespaze,
                     g_entries[i].class_name, g_entries[i].method,
-                    g_entries[i].argc);
+                    g_entries[i].argc, g_entries[i].sig);
 
     g_installed = 1;
 

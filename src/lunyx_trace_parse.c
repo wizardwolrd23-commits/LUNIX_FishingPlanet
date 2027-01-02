@@ -34,8 +34,8 @@ int lunyx_trace_parse_line(const char *line, size_t length,
         return 0;
 
     const char *end = line + length;
-    const char *fields[5];
-    const char *ends[5];
+    const char *fields[6];
+    const char *ends[6];
     size_t count = 0;
 
     const char *start = line;
@@ -52,12 +52,12 @@ int lunyx_trace_parse_line(const char *line, size_t length,
                 count++;
                 break;
             }
-            if (++count == 5)
+            if (++count == 6)
                 break;
             fields[count] = p + 1;
         }
     }
-    if (count != 5 || ends[4] != end)
+    if ((count != 5 && count != 6) || ends[count - 1] != end)
         return 0;
 
     LunyxTraceEntry entry;
@@ -87,6 +87,9 @@ int lunyx_trace_parse_line(const char *line, size_t length,
     if (value < -1 || value > 16)
         return 0;
     entry.argc = value;
+
+    if (count == 6 && !copy_field(entry.sig, fields[5], ends[5]))
+        return 0;
 
     *out = entry;
     return 1;

@@ -922,10 +922,20 @@ static void watch_bite(void)
     }
 
     void *fish = rod ? get(F_FISH, get(F_TACKLE, slot)) : NULL;
+    int attacking = 0;
+    if (!fish && rod) {
+        /* Isca artificial: o peixe que ataca antes de fisgar fica neste campo
+         * do anzol (nome visto no log do usuario). */
+        fish = lunyx_trace_read_ref_field(get(F_TACKLE, slot),
+                                          "<AttackingFish>k__BackingField");
+        attacking = fish != NULL;
+    }
     if (fish != last_fish) {
         if (fish) {
             const char *klass = lunyx_il2cpp_object_class_name(fish);
-            lunyx_trace_note("FISH appeared on the line class=%s", klass ? klass : "?");
+            lunyx_trace_note("FISH appeared %s class=%s",
+                             attacking ? "(attacking the lure)" : "(on the line)",
+                             klass ? klass : "?");
             fish_since = now;
             state_since = now;
             last_state[0] = '\0';
@@ -956,8 +966,9 @@ static void watch_bite(void)
      * segundo o tempo de mordida e os campos do proprio estado (biteAge,
      * biteTotalTime, _checkBiteAt, ...). Nomes do lunyx_bite_names.txt. */
     static uint64_t last_bite_note;
-    int bite_state = strcmp(state, "FishBite") == 0 ||
-                     strcmp(state, "FishPredatorSwim") == 0;
+    /* Qualquer estado diferente de FishHooked: o nome do estado de ataque
+     * ainda nao e conhecido, entao o campo e o que mostra. */
+    int bite_state = strcmp(state, "FishHooked") != 0 && strcmp(state, "?") != 0;
     if (bite_state && now - last_bite_note >= 1000000) {
         float bite_time, bite_max;
         int has_time = get_float(F_BITE_TIME, fish, &bite_time);

@@ -8,14 +8,16 @@
 #define LUNYX_TRACE_TEXT_MAX 64
 
 /* Um metodo a registrar. Linha do arquivo:
- *   assembly|namespace|classe|metodo|argc
- * namespace pode ficar vazio; argc -1 aceita qualquer quantidade. */
+ *   assembly|namespace|classe|metodo|argc[|sig]
+ * namespace pode ficar vazio; argc -1 aceita qualquer quantidade. sig separa
+ * sobrecargas: o metodo precisa ter um parametro cujo tipo contenha esse texto. */
 typedef struct {
     char assembly[LUNYX_TRACE_TEXT_MAX];
     char namespaze[LUNYX_TRACE_TEXT_MAX];
     char class_name[LUNYX_TRACE_TEXT_MAX];
     char method[LUNYX_TRACE_TEXT_MAX];
     int argc;
+    char sig[LUNYX_TRACE_TEXT_MAX];   /* opcional: texto que um tipo de parametro deve conter */
 } LunyxTraceEntry;
 
 /* Retorna 1 se a linha e uma entrada valida; 0 para vazia, comentario (#)
