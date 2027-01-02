@@ -897,6 +897,30 @@ static void watch_bite(void)
         lunyx_trace_note("ROD %s", had_rod ? "in hands" : "none");
     }
 
+    /* Fase de espera: o peixe so aparece na linha quando ja fisgou, entao
+     * acompanha a vara e o anzol. Compara os campos sem float e, quando algo
+     * muda, grava a linha completa (com no maximo 1 por segundo). */
+    if (rod) {
+        static char last_slot[700], last_tackle[700];
+        static uint64_t last_census;
+        void *tackle = get(F_TACKLE, slot);
+        char now_slot[700], now_tackle[700];
+
+        lunyx_trace_describe_object(slot, now_slot, sizeof(now_slot), 1);
+        lunyx_trace_describe_object(tackle, now_tackle, sizeof(now_tackle), 1);
+        if ((strcmp(now_slot, last_slot) != 0 || strcmp(now_tackle, last_tackle) != 0) &&
+            now - last_census >= 1000000) {
+            char full[700];
+            lunyx_trace_describe_object(slot, full, sizeof(full), 0);
+            lunyx_trace_note("ROD SLOT %s", full);
+            lunyx_trace_describe_object(tackle, full, sizeof(full), 0);
+            lunyx_trace_note("TACKLE %s", full);
+            snprintf(last_slot, sizeof(last_slot), "%s", now_slot);
+            snprintf(last_tackle, sizeof(last_tackle), "%s", now_tackle);
+            last_census = now;
+        }
+    }
+
     void *fish = rod ? get(F_FISH, get(F_TACKLE, slot)) : NULL;
     if (fish != last_fish) {
         if (fish) {
@@ -939,7 +963,7 @@ static void watch_bite(void)
         int has_time = get_float(F_BITE_TIME, fish, &bite_time);
         int has_max = get_float(F_BITE_MAX, fish, &bite_max);
         char fields[600];
-        lunyx_trace_describe_object(get(F_STATE, fish), fields, sizeof(fields));
+        lunyx_trace_describe_object(get(F_STATE, fish), fields, sizeof(fields), 0);
         lunyx_trace_note("BITE %s BiteTime=%s%.2f MaxBiteTime=%s%.2f state=%s",
                          state, has_time ? "" : "unreadable:", has_time ? (double)bite_time : 0.0,
                          has_max ? "" : "unreadable:", has_max ? (double)bite_max : 0.0,

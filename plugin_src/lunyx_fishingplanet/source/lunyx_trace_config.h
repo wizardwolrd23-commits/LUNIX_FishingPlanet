@@ -39,6 +39,13 @@ static const LunyxTraceDefault g_trace_defaults[] = {
     { "Assembly-CSharp.dll", NULL, "ShowDetailedInfo", "SellClick", 0 },
     { "Assembly-CSharp.dll", NULL, "TransferToLocation", "FishSold", 0 },
     { "Assembly-CSharp.dll", NULL, "TournamentHelper", "EndFishSold", 0 },
+    /* espera da mordida (nomes de lunyx_bite_names.txt) */
+    { "Assembly-CSharp.dll", "FishAI", "Fish1stBehaviour", "Bite", 0 },
+    { "Assembly-CSharp.dll", "FishAI", "Fish1stBehaviour", "PredatorSwim", 0 },
+    { "Assembly-CSharp.dll", "FishAI", "FishAi", "Bite", 2 },
+    { "Assembly-CSharp.dll", "FishAI", "FishAi", "PredatorSwim", 0 },
+    { "Assembly-CSharp.dll", NULL, "GameFactory.RodSlot", "OnSendFishBiteConfirmRequest", 1 },
+    { "Assembly-CSharp.dll", NULL, "GameFactory.RodSlot", "OnResetFishBiteConfirmRequest", 0 },
     /* recompensa aplicada a partir da resposta do servidor */
     { "Assembly-CSharp.dll", NULL, "PhotonServerConnection", "ParseMoneyReward", 2 },
     { "Assembly-CSharp.dll", NULL, "PhotonServerConnection", "ParseInventoryExtReward", 2 },

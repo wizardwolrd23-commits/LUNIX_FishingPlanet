@@ -67,7 +67,12 @@ static const LunyxSymbol g_symbols[] = {
     {"il2cpp_type_is_byref"},
     {"il2cpp_free"},
     {"il2cpp_string_length"},
-    {"il2cpp_string_chars"}
+    {"il2cpp_string_chars"},
+    {"il2cpp_object_unbox"},
+    {"il2cpp_array_length"},
+    {"il2cpp_array_object_header_size"},
+    {"il2cpp_class_get_element_class"},
+    {"il2cpp_class_array_element_size"}
 };
 
 #define LUNYX_SYMBOL_COUNT (sizeof(g_symbols) / sizeof(g_symbols[0]))

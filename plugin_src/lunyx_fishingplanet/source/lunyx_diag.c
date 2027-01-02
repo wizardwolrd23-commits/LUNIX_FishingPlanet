@@ -29,6 +29,9 @@ static const DiagTarget g_targets[] = {
 #define CANDIDATES_PART CANDIDATES_PATH ".part"
 #define BITE_PATH GOLDHEN_PATH "/lunyx_bite_names.txt"
 #define BITE_PART BITE_PATH ".part"
+#define PHOTON_PATH GOLDHEN_PATH "/lunyx_photon_names.txt"
+#define PHOTON_PART PHOTON_PATH ".part"
+#define PHOTON_MAX_LINES 6000
 
 /* Nomes vistos nos strings do metadata do PS4 (informados pelo usuario). */
 static const char *const g_seen_names[] = {
@@ -314,6 +317,130 @@ static void run_bite_names(const LunyxReflect *r, volatile int *stop)
     g_bite_pass = 0;
 }
 
+/* Classes do caminho de rede. Palavras escolhidas por mim a partir de nomes
+ * que ja aparecem nos arquivos do usuario (PhotonServerConnection,
+ * ParameterDictionary, OperationResponse); Peer, OperationRequest e EventData
+ * sao palavras minhas, so para achar onde o jogo envia pedidos ao servidor. */
+static const char *const g_photon_words[] = {
+    "PhotonServerConnection", "ParameterDictionary", "OperationResponse",
+    "OperationRequest", "EventData", "Peer"
+};
+#define PHOTON_WORD_COUNT (sizeof(g_photon_words) / sizeof(g_photon_words[0]))
+
+static int plumbing_name(const char *name)
+{
+    return !name || !strncmp(name, "add_", 4) || !strncmp(name, "remove_", 7) ||
+           !strncmp(name, "get_", 4) || !strncmp(name, "set_", 4);
+}
+
+static unsigned g_photon_lines;
+
+static void photon_class(const LunyxReflect *r, const char *image_name,
+                         const void *klass, const char *label, int with_fields)
+{
+    void *iter = NULL;
+
+    lunyx_file_printf(&g_candidates, "%s | class %s\n", image_name, label);
+    ++g_photon_lines;
+
+    if (with_fields) {
+        for (int i = 0; i < DIAG_MAX_MEMBERS && g_photon_lines < PHOTON_MAX_LINES; i++) {
+            const void *field = r->class_fields(klass, &iter);
+            if (!field)
+                break;
+            char type[200];
+            lunyx_reflect_type_name(r, r->field_type(field), type, sizeof(type));
+            const char *name = r->field_name(field);
+            lunyx_file_printf(&g_candidates, "  F %s %s\n", type, name ? name : "?");
+            ++g_photon_lines;
+        }
+    }
+
+    iter = NULL;
+    for (int i = 0; i < DIAG_MAX_MEMBERS && g_photon_lines < PHOTON_MAX_LINES; i++) {
+        const void *method = r->class_methods(klass, &iter);
+        if (!method)
+            break;
+        const char *name = r->method_name(method);
+        if (plumbing_name(name))
+            continue;
+
+        char ret[160], params[500];
+        size_t used = 0;
+        lunyx_reflect_type_name(r, r->method_return_type(method), ret, sizeof(ret));
+        params[0] = '\0';
+        uint32_t count = r->method_param_count(method);
+        for (uint32_t p = 0; p < count && p < DIAG_MAX_PARAMS; p++) {
+            char type[160];
+            lunyx_reflect_type_name(r, r->method_param(method, p), type, sizeof(type));
+            int n = snprintf(params + used, sizeof(params) - used, "%s%s",
+                             p ? ", " : "", type);
+            if (n < 0 || (size_t)n >= sizeof(params) - used)
+                break;
+            used += (size_t)n;
+        }
+        lunyx_file_printf(&g_candidates, "  M %s %s(%s) argc=%u\n", ret, name,
+                          params, (unsigned)count);
+        ++g_photon_lines;
+    }
+}
+
+/* Lista so o caminho de rede: todas as imagens do jogo, so as classes cujo
+ * nome tem uma das palavras acima. Roda uma vez. */
+static void run_photon_names(const LunyxReflect *r, volatile int *stop)
+{
+    if (lunyx_file_exists(PHOTON_PATH) || !r->domain_get ||
+        !r->domain_get_assemblies)
+        return;
+
+    void *domain = r->domain_get();
+    size_t count = 0;
+    const void **assemblies = domain ? r->domain_get_assemblies(domain, &count) : NULL;
+    if (!assemblies || !lunyx_file_open(&g_candidates, PHOTON_PART, 0))
+        return;
+
+    g_photon_lines = 0;
+    lunyx_file_printf(&g_candidates,
+        "# LUNYX network names. Classes with: PhotonServerConnection, ParameterDictionary,\n"
+        "# OperationResponse, OperationRequest, EventData, Peer. Getters, setters and\n"
+        "# event add/remove are left out.\n");
+
+    for (size_t a = 0; a < count && a < 512 && !*stop; a++) {
+        const void *image = assemblies[a] ? r->assembly_get_image(assemblies[a]) : NULL;
+        const char *image_name = image ? r->image_get_name(image) : NULL;
+        if (!image_name)
+            continue;
+
+        size_t classes = r->image_class_count(image);
+        lunyx_file_printf(&g_candidates, "# IMAGE %s classes=%u\n", image_name,
+                          (unsigned)classes);
+        if (classes == 0 || classes > DIAG_MAX_CLASSES)
+            continue;
+
+        for (size_t i = 0; i < classes && !*stop &&
+                           g_photon_lines < PHOTON_MAX_LINES; i++) {
+            const void *klass = r->image_class(image, i);
+            const char *name = klass ? r->class_name(klass) : NULL;
+            if (!name || !lunyx_name_matches_any(name, g_photon_words,
+                                                 PHOTON_WORD_COUNT))
+                continue;
+
+            const char *ns = r->class_namespace(klass);
+            char label[240];
+            snprintf(label, sizeof(label), "%s%s%s", ns && ns[0] ? ns : "",
+                     ns && ns[0] ? "." : "", name);
+            photon_class(r, image_name, klass, label,
+                         strcmp(name, "PhotonServerConnection") != 0);
+        }
+    }
+
+    int ok = lunyx_file_close(&g_candidates);
+    if (ok && !*stop && sceKernelRename(PHOTON_PART, PHOTON_PATH) == 0)
+        NotifyStatic(TEX_ICON_SYSTEM, "NETWORK NAMES FILE DONE");
+    else
+        sceKernelUnlink(PHOTON_PART);
+}
+
 void lunyx_diag_run(volatile int *stop)
 {
     LunyxReflect r;
@@ -330,4 +457,6 @@ void lunyx_diag_run(volatile int *stop)
     run_dump(&r, stop);
     if (!*stop)
         run_bite_names(&r, stop);
+    if (!*stop)
+        run_photon_names(&r, stop);
 }

@@ -18,7 +18,7 @@
 #define TRACE_CONFIG_PATH GOLDHEN_PATH "/lunyx_trace.txt"
 #define TRACE_LOG_PATH GOLDHEN_PATH "/lunyx_trace_log.txt"
 #define TRACE_MAX_ENTRIES 48
-#define TRACE_LINE_MAX 1400
+#define TRACE_LINE_MAX 3072
 #define TRACE_DRAIN_TRIES 200
 
 #define TRACE_O_WRONLY 0x0001
@@ -52,6 +52,8 @@ typedef struct {
     const void *method;
     volatile unsigned calls;
     volatile int detoured;     /* 1 = hook no codigo; original = det.StubPtr */
+    int deep;                  /* argumentos/retorno lidos em profundidade */
+    int expand_this;           /* "this" com campos simples */
     Detour det;
 } TraceSlot;
 
@@ -128,14 +130,16 @@ void lunyx_trace_note(const char *format, ...)
     log_line(line, (size_t)used);
 }
 
-size_t lunyx_trace_describe_object(void *object, char *out, size_t capacity)
+size_t lunyx_trace_describe_object(void *object, char *out, size_t capacity,
+                                   int skip_floats)
 {
     if (out && capacity)
         out[0] = '\0';
     if (g_log_fd < 0 || !out || capacity == 0)
         return 0;
     return lunyx_reflect_format(&g_reflect, LUNYX_KIND_OBJECT,
-                                (uint64_t)(uintptr_t)object, 1, out, capacity);
+                                (uint64_t)(uintptr_t)object, skip_floats ? 2 : 1, out,
+                                capacity);
 }
 
 static void append(char *line, size_t *used, const char *format, ...)
@@ -176,6 +180,16 @@ static uint64_t arg_raw(const LunyxTraceFrame *frame, LunyxArgLoc loc)
     return value;
 }
 
+static void slot_format(const TraceSlot *slot, LunyxKind kind, uint64_t raw,
+                        int is_this, char *out, size_t capacity)
+{
+    if (slot->deep && !is_this && kind == LUNYX_KIND_OBJECT)
+        lunyx_reflect_format_deep(&g_reflect, raw, 3, out, capacity);
+    else
+        lunyx_reflect_format(&g_reflect, kind, raw,
+                             is_this ? slot->expand_this : 1, out, capacity);
+}
+
 /* No hook de codigo, StubPtr e gravado pelo SDK antes de alterar o metodo. */
 static void *slot_original(TraceSlot *slot)
 {
@@ -214,9 +228,8 @@ static void *trace_enter(LunyxTraceFrame *frame)
     char text[TRACE_LINE_MAX / 2];
 
     if (slot->is_instance) {
-        /* Sem campos: 'this' costuma ser uma tela com dezenas de campos. */
-        lunyx_reflect_format(&g_reflect, LUNYX_KIND_OBJECT, frame->gp[0], 0,
-                             text, sizeof(text));
+        /* Sem campos por padrao: 'this' costuma ser uma tela com dezenas deles. */
+        slot_format(slot, LUNYX_KIND_OBJECT, frame->gp[0], 1, text, sizeof(text));
         append(line, &used, " this=%s", text);
     }
     for (size_t i = 0; i < slot->argc; i++) {
@@ -224,8 +237,8 @@ static void *trace_enter(LunyxTraceFrame *frame)
             append(line, &used, " arg%u=<not decoded>", (unsigned)i);
             break;
         }
-        lunyx_reflect_format(&g_reflect, slot->kinds[i], arg_raw(frame, locs[i]),
-                             1, text, sizeof(text));
+        slot_format(slot, slot->kinds[i], arg_raw(frame, locs[i]), 0, text,
+                    sizeof(text));
         append(line, &used, " %s=%s",
                slot->param_names[i] ? slot->param_names[i] : "arg", text);
     }
@@ -259,8 +272,7 @@ static void trace_leave(LunyxTraceFrame *frame)
             snprintf(value, sizeof(value), "<not decoded> raw rax=%llx",
                      (unsigned long long)frame->ret_gp[0]);
         else
-            lunyx_reflect_format(&g_reflect, slot->ret_kind, raw, 1, value,
-                                 sizeof(value));
+            slot_format(slot, slot->ret_kind, raw, 0, value, sizeof(value));
 
         log_printf("[t=%llu #%llu] RET  %s -> %s",
                    (unsigned long long)sceKernelGetProcessTime(),
@@ -296,6 +308,11 @@ static int describe(TraceSlot *slot, const void *method, const char *klass_name,
     slot->ret_kind = lunyx_reflect_classify(
         &g_reflect, g_reflect.method_return_type(method));
     snprintf(slot->label, sizeof(slot->label), "%s.%s", klass_name, method_name);
+    /* Regras minhas, so de formato de log: respostas do servidor saem em
+     * profundidade; "this" com campos para peixe e vara. */
+    slot->deep = strstr(klass_name, "PhotonServerConnection") != NULL;
+    slot->expand_this = strncmp(klass_name, "Fish", 4) == 0 ||
+                        strstr(klass_name, "RodSlot") != NULL;
     return 1;
 }
 

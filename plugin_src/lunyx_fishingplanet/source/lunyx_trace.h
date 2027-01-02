@@ -29,7 +29,8 @@ void lunyx_trace_note(const char *format, ...)
 
 /* Texto "Classe@ptr {campo=valor, ...}" de um objeto gerenciado (so campos
  * simples da propria classe). Vazio se o log nao esta ativo. */
-size_t lunyx_trace_describe_object(void *object, char *out, size_t capacity);
+size_t lunyx_trace_describe_object(void *object, char *out, size_t capacity,
+                                   int skip_floats);
 
 /* Restaura os ponteiros e fecha o log. Seguro chamar sem install. */
 void lunyx_trace_stop(void);

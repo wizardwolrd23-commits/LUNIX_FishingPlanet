@@ -51,6 +51,12 @@ typedef struct {
     uint8_t (*type_is_byref)(const void *type);
     int32_t (*string_length)(void *string);
     const uint16_t *(*string_chars)(void *string);
+    /* leitura de colecoes (opcionais: sem eles, so os campos simples) */
+    void *(*object_unbox)(void *object);
+    uint32_t (*array_length)(void *array);
+    uint32_t (*array_header_size)(void);
+    const void *(*class_element_class)(const void *klass);
+    int (*class_array_element_size)(const void *klass);
 } LunyxReflect;
 
 #define LUNYX_FIELD_STATIC 0x0010u   /* FieldAttributes.Static, ECMA-335 */
@@ -71,9 +77,17 @@ size_t lunyx_reflect_type_name(const LunyxReflect *r, const void *type,
 LunyxKind lunyx_reflect_classify(const LunyxReflect *r, const void *type);
 
 /* Texto de um valor. Strings saem entre aspas; objetos saem como
- * Classe@ptr e, com expand, com os campos simples entre chaves. */
+ * Classe@ptr e, com expand, com os campos simples entre chaves.
+ * expand 2 = igual a 1, sem os campos float (para comparar estados). */
 size_t lunyx_reflect_format(const LunyxReflect *r, LunyxKind kind,
                             uint64_t raw, int expand, char *out,
                             size_t capacity);
+
+/* Igual a lunyx_reflect_format com expand, mas entra em Dictionary, List,
+ * arrays e objetos aninhados ate 'depth' niveis. Tudo por reflexao em tempo de
+ * execucao (nomes de campo e offsets vem do IL2CPP). Limitado em itens e em
+ * tamanho de texto. */
+size_t lunyx_reflect_format_deep(const LunyxReflect *r, uint64_t object,
+                                 int depth, char *out, size_t capacity);
 
 #endif
